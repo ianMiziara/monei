@@ -1,0 +1,64 @@
+# MONEI 1.1 — finanças da casa
+
+## Abrir
+
+1. Extraia o ZIP inteiro em uma pasta do Windows 64 bits.
+2. Abra run.bat e mantenha a janela aberta durante o uso.
+3. O navegador abrirá no endereço local mostrado no terminal.
+
+Python e dependências já estão em runtime/. Não é preciso instalar Python.
+Erros de inicialização ficam em inicializacao.log. Não execute de dentro do ZIP.
+
+## Seus dados
+
+Use Abrir arquivo para importar seu JSON anterior. Escolha Onde salvar para
+ativar gravação automática. A cópia anterior fica no mesmo destino como .json.bak.
+Se o arquivo for alterado por outra aba ou programa, a gravação será bloqueada:
+salve uma cópia separada e abra a versão mais recente antes de continuar.
+
+## Novidades da versão 1.1
+
+- Aviso antes de descartar formulários alterados por Esc, X ou Cancelar.
+- Conta prevista do cartão opcional; origem obrigatória ao pagar, incluindo dinheiro vivo.
+- Lista de temas no cabeçalho e na tela de boas-vindas, com cinco novas paletas.
+- Leia NOVIDADES-1.1.md para detalhes e testes.
+
+## Funcionalidades anteriores
+
+- Orçamentos mensais por categoria em Planejar o futuro.
+- Validação de parcelas, faturas, dívidas e vínculos também no servidor.
+- Proteção contra gravação desatualizada e recuperação com referência de versão.
+- Confirmações dentro do aplicativo, opção de ocultar valores e paginação.
+- Valores monetários no formato R$ 1.234,56.
+
+Leia MONEI-1.0-REVISAO.md para detalhes, testes e limitações.
+
+## Desenvolvimento
+
+runtime\python.exe build_ui.py
+runtime\python.exe -m pytest
+node tests/test_json_core.mjs
+
+O ponto de entrada oficial é main.py. legacy_main.py, app/finance.py,
+app/database.py e o protótipo aplica_o_principal.py são código histórico;
+não iniciam a interface atual. Documentos anteriores à revisão 1.0 são históricos.
+
+## Executar a partir do código-fonte
+
+A pasta `runtime/` pertence à distribuição portátil e não é incluída no Git.
+Para executar este repositório no Windows, instale Python 3.12 e, na pasta do projeto, rode:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe build_ui.py
+.\run.bat
+```
+
+Para executar os testes Python:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+```
+
+Os testes JavaScript requerem Node.js: `node tests/test_json_core.mjs`.

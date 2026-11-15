@@ -1,0 +1,22 @@
+MONEI - Windows 64 bits - pacote portatil
+
+1. Clique com o botao direito no ZIP e escolha Extrair tudo.
+2. Abra a pasta extraida PersonalFinanceAnalyzer.
+3. De dois cliques em run.bat.
+4. Mantenha a janela aberta enquanto usa o aplicativo.
+
+Nao precisa instalar Python, usar py ou instalar dependencias.
+O navegador deve abrir automaticamente. Caso nao abra, copie o endereco
+http://127.0.0.1:PORTA mostrado na janela para seu navegador.
+
+Para encerrar, use Ctrl+C na janela do aplicativo.
+Se houver erro, consulte inicializacao.log nesta mesma pasta.
+Seus dados continuam nos JSON que voce salvar; importe seu arquivo existente.
+
+O pacote inclui Python 3.12.10 embutido oficial (Windows x64):
+https://www.python.org/downloads/release/python-31210/
+Arquivo de origem: python-3.12.10-embed-amd64.zip
+MD5 publicado e conferido: fe8ef205f2e9c3ba44d0cf9954e1abd3
+A licenca do Python acompanha runtime/LICENSE.txt.
+Licencas das dependencias: runtime/Lib/site-packages/*.dist-info.
+Atualizacoes do runtime e das dependencias exigem nova distribuicao.
