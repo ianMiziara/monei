@@ -1,20 +1,591 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MONEI · Finanças da casa</title><link rel="stylesheet" href="/static/style.css?v=11"><script defer src="/static/app.js?v=11"></script><link rel="stylesheet" href="/static/redesign.css?v=11"></head><body><a class="skip-link" href="#page-title">Pular para o conteúdo</a>
-<aside><div class="brand"><b>m<span>i</span>.</b><div>MONEI<small>Seu dinheiro, com clareza.</small></div></div><nav aria-label="Navegação principal"><button data-view="overview" class="selected">◈ <span>Visão geral</span></button><button data-view="accounts">▣ <span>Saldos e contas</span></button><button data-view="entries">⇄ <span>Meus lançamentos</span></button><button data-view="cards">▰ <span>Cartões e faturas</span></button><button data-view="debts">◷ <span>Outras dívidas</span></button><button data-view="future">↗ <span>Planejar o futuro</span></button><button data-view="reports">▤ <span>Relatórios</span></button><div class="nav-divider"></div><button data-view="people">♙ <span>Pessoas da casa</span></button><button data-view="preferences">⚙ <span>Configurações</span></button></nav><div class="aside-bottom"><span class="dot"></span> Local e privado<br><small>Sem login. Sem nuvem.<br>Seus dados ficam no seu PC.</small></div></aside>
-<main><header><div><div class="eyebrow">MENOS COMPLICAÇÃO, MAIS CONTROLE</div><h1 id="page-title" tabindex="-1">Visão geral</h1></div><div class="header-actions"><button class="quiet" id="privacy-toggle" aria-pressed="false">Ocultar valores</button><button class="quiet" id="shortcuts-btn" title="Atalhos do teclado">⌨ Atalhos</button><select class="theme-select" data-theme-select aria-label="Tema visual" title="Escolher tema visual"></select><button class="quiet" id="import-btn">Abrir arquivo</button><button class="quiet" id="settings-btn">Onde salvar</button><button class="primary" id="save-btn">↓ Salvar cópia</button></div></header>
-<div class="filebar"><span id="file-status">Novo arquivo · recuperação automática neste navegador</span><div><button id="conflict-copy" class="text-btn" hidden>Salvar cópia separada</button><button id="undo-btn" class="text-btn">Desfazer</button><button id="finish-btn" class="text-btn">Salvar e encerrar</button></div></div><div id="message" role="status" aria-live="polite"></div>
-<section id="overview" class="view"><div class="section-heading"><div><h2>Como estão as contas de casa?</h2><p>Dinheiro, benefícios e cartões separados. Sem misturar o que você tem com o que deve.</p></div><button class="primary" data-quick="expense">− Registrar saída</button></div><article class="cash-outlook" id="cash-outlook" aria-label="Resumo do próximo mês"></article><div class="quick-actions"><button data-quick="expense"><b>− Saiu dinheiro</b><span>Pix, débito, dinheiro ou VR</span></button><button data-quick="income"><b>+ Recebi dinheiro</b><span>Salário, VR ou outra entrada</span></button><button data-quick="purchase"><b>▰ Comprei no cartão</b><span>À vista ou parcelado</span></button><button data-quick="future"><b>↗ Tenho um gasto futuro</b><span>Agende uma data e um valor</span></button></div><div class="metrics" id="metrics"></div><article class="panel" id="overview-people-panel" hidden><div class="panel-heading"><h2>Gastos por pessoa</h2><button class="text-btn" data-view="people">Gerenciar pessoas →</button></div><div id="overview-people"></div></article><div class="household-strip"><article class="panel"><h2>Onde está meu dinheiro?</h2><div id="overview-accounts"></div></article><article class="panel"><h2>Faturas para pagar</h2><div id="overview-cards"></div></article></div><div class="columns"><article class="panel"><div class="panel-heading"><h2>Para onde vai seu dinheiro</h2><input type="month" id="overview-month" aria-label="Mês da análise"></div><div id="category-chart"></div></article><article class="panel"><div class="panel-heading"><h2>Próximos compromissos</h2><button class="text-btn" data-view="future">Ver planejamento →</button></div><div id="upcoming"></div></article></div><article class="panel"><div class="panel-heading"><div><h2>Seu saldo nos próximos meses</h2><p>Considerando os lançamentos previstos, gastos fixos e dívidas.</p></div></div><div id="overview-projection"></div></article></section>
-<section id="accounts" class="view" hidden><div class="section-heading"><div><h2>Comece pelo dinheiro que você tem</h2><p>Banco é dinheiro disponível. Dinheiro vivo é uma carteira. VR fica separado para alimentação.</p></div><button class="primary" data-new="account">+ Adicionar saldo</button></div><div class="account-presets"><span>Adicionar rapidamente:</span><button data-preset="Itaú">Itaú</button><button data-preset="Nubank">Nubank</button><button data-preset="PicPay">PicPay</button><button data-preset="Dinheiro vivo">Dinheiro vivo</button><button data-preset="Vale-refeição">Vale-refeição</button></div><div id="account-cards" class="cards"></div></section>
-<section id="entries" class="view" hidden><div class="section-heading"><div><h2>Cada gasto no seu lugar</h2><p>Registre o que já aconteceu ou deixe um gasto futuro previsto.</p></div><button class="primary" data-new="entry">+ Novo lançamento</button></div><article class="panel"><div class="filters"><label>Mês <input type="month" id="entries-month"></label><label>Categoria <select id="category-filter"><option value="">Todas</option></select></label><label>Situação <select id="status-filter"><option value="">Todas</option><option value="paid">Realizados</option><option value="planned">Previstos</option></select></label><label>Pessoa <select id="person-filter"><option value="">Todas as pessoas</option></select></label><label>Buscar <input type="search" id="search" placeholder="Descrição do lançamento"></label></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição / categoria</th><th>Conta</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody id="entry-rows"></tbody></table></div><div id="entry-empty"></div><div id="entry-pagination" class="pagination" aria-label="Paginação dos lançamentos" hidden></div></article></section>
-<section id="cards" class="view" hidden><div class="section-heading"><div><h2>Qual cartão está comprometendo os próximos meses?</h2><p>Cadastre por banco e pessoa: por exemplo, PicPay — mãe ou Itaú — eu.</p></div><div class="actions"><button class="quiet" data-new="card">+ Cadastrar cartão</button><button class="primary" data-quick="purchase">+ Compra no cartão</button></div></div><article class="panel invoice-toolbar"><label>Faturas com vencimento em<input id="card-month" type="month"></label><p>O saldo inicial é o que já consta na fatura. Registre como compras somente valores que ainda não estejam incluídos nele.</p></article><div id="card-cards" class="cards"></div><article class="panel"><h2>Compras e parcelas</h2><div class="table-wrap"><table><thead><tr><th>Compra</th><th>Cartão / pessoa</th><th>Parcela</th><th>Fatura</th><th>Valor</th><th></th></tr></thead><tbody id="purchase-rows"></tbody></table></div></article></section><section id="debts" class="view" hidden><div class="section-heading"><div><h2>Empréstimos e outras dívidas</h2><p>Para cartões, use Cartões e faturas. Aqui ficam empréstimos e outros valores a pagar.</p></div><button class="primary" data-new="debt">+ Adicionar dívida</button></div><div id="debt-cards" class="cards"></div><p class="note">Registrar uma dívida não retira dinheiro da conta. Cada pagamento registrado reduz o saldo da conta e a dívida uma única vez. Juros futuros devem ser incluídos no valor informado ou em lançamentos separados.</p></section>
-<section id="future" class="view" hidden><div class="section-heading"><div><h2>Veja o futuro antes de gastar</h2><p>Seus planos, contas de casa e parcelas: tudo no mês e dia em que vai sair do banco.</p></div><div class="actions"><button class="quiet" data-new="entry-planned">+ Gasto futuro</button><button class="primary" data-new="rule">+ Conta fixa ou receita mensal</button></div></div><article class="panel"><div class="panel-heading"><div><h2>Orçamentos por categoria</h2><p>Um limite para cada prioridade. Gastos e parcelas atualizam os valores automaticamente.</p></div><div class="actions"><input type="month" id="budget-month" aria-label="Mês dos orçamentos"><button class="primary" data-new="budget">+ Definir orçamento</button></div></div><div id="budget-list" class="budget-grid"></div></article><article class="panel date-simulator"><div><h2>Quanto vai sobrar até uma data?</h2><p>Inclui faturas, parcelas, compromissos e receitas previstas. Não usa seu VR para pagar contas.</p></div><label>Quero olhar até<input id="forecast-date" type="date"></label><div id="day-summary"></div></article><article class="panel"><div class="panel-heading"><h2>Projeção de dinheiro livre (sem VR)</h2><select id="horizon" aria-label="Horizonte da projeção"><option value="6">Próximos 6 meses</option><option value="12">Próximos 12 meses</option></select></div><div id="future-projection"></div><p class="note">VR é mostrado separado e não compõe o saldo livre. É uma estimativa, não uma garantia. Não inclui gastos que você ainda não cadastrou. Pendências vencidas entram a partir de hoje. Transferências entre contas de dinheiro não alteram o total livre. Transferências de ou para benefícios alteram o dinheiro livre.</p></article><div class="columns"><article class="panel"><h2>Contas fixas e receitas mensais</h2><div id="rules-list"></div></article><article class="panel"><h2>Agenda prevista</h2><div id="future-list"></div></article></div></section>
-<section id="reports" class="view" hidden><div class="section-heading"><div><h2>Seu mês em detalhes</h2><p>Relatório de entradas, saídas e gastos por categoria.</p></div><div class="actions"><input type="month" id="report-month" aria-label="Mês do relatório"><select id="report-person" aria-label="Filtrar relatório por pessoa"><option value="">Todas as pessoas</option></select><button class="quiet" id="csv-btn">Exportar CSV</button><button class="primary" id="print-btn">Imprimir / salvar PDF</button></div></div><div class="print-title"><h2>Relatório financeiro pessoal</h2><p id="print-period"></p></div><div id="report-metrics" class="metrics"></div><article class="panel" id="report-people-panel"><h2>Quem gastou no mês?</h2><div id="report-people"></div></article><div class="columns"><article class="panel"><h2>Gastos por categoria</h2><div id="report-categories"></div></article><article class="panel"><h2>Resumo do período</h2><div id="report-summary"></div></article></div><article class="panel"><h2>Lançamentos realizados</h2><div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Tipo</th><th>Valor</th></tr></thead><tbody id="report-rows"></tbody></table></div></article></section>
-<section id="people" class="view" hidden><div class="section-heading"><div><h2>Uma visão só sua, ou de quem mora com você.</h2><p>Opcional: use apenas seu perfil ou adicione as pessoas da casa. Pessoa que gastou e conta que pagou são informações diferentes.</p></div><button class="primary" data-new="person">+ Adicionar pessoa</button></div><div id="people-cards" class="people-grid"></div><article class="panel small-note"><h2>Como funciona</h2><p>Você pode registrar “Ian gastou R$ 100” usando uma conta de outra pessoa. O dinheiro sai da conta escolhida, e o gasto aparece no relatório de Ian. Cada cartão também tem seu próprio titular.</p></article></section>
-<section id="preferences" class="view" hidden><div class="section-heading"><div><h2>Deixe o MONEI do seu jeito</h2><p>Estas preferências ficam salvas neste navegador.</p></div></div><div class="settings-layout"><article class="panel"><h2>Aparência</h2><p class="note">Escolha um tema. Você vê a mudança na hora.</p><div id="theme-options" class="theme-options"></div></article><article class="panel"><h2>Espaço na tela</h2><div class="segmented" id="density-options"><button data-density="compact">Compacto</button><button data-density="comfortable">Confortável</button></div><p class="note">Compacto reduz espaçamentos, cartões e tabelas para mostrar mais informação.</p><label class="toggle-line"><span>Mostrar gráfico de projeção na visão geral</span><input type="checkbox" id="show-chart" checked></label><label class="toggle-line"><span>Reduzir animações</span><input type="checkbox" id="reduce-motion"></label></article><article class="panel"><h2>Modo de uso</h2><p id="household-mode"></p><button class="quiet" data-view="people">Gerenciar meu perfil e pessoas</button><p class="note">Com uma pessoa, o MONEI usa seu perfil nos lançamentos. Ao adicionar outra, os formulários passam a pedir quem gastou ou recebeu.</p></article><article class="panel"><h2>Dados e arquivo</h2><p class="note">Os dados ficam no seu navegador e no arquivo que você salvar. Você escolhe onde guardar.</p><div class="actions"><button class="quiet" id="preferences-save-location">Onde salvar</button><button class="quiet" id="preferences-export">Salvar cópia</button><button class="text-btn" id="preferences-import">Abrir arquivo salvo</button></div></article></div></section>
-<footer>MONEI · Seus dados ficam com você. <button class="text-btn" id="new-btn">Começar outro arquivo</button></footer></main>
-<dialog id="shortcuts"><div class="dialog-heading"><h2>Mais rápido pelo teclado</h2><button class="close" id="shortcuts-close" aria-label="Fechar">×</button></div><div class="report-line"><span>Nova saída</span><kbd>N</kbd></div><div class="report-line"><span>Buscar lançamentos</span><kbd>/</kbd></div><div class="report-line"><span>Salvar arquivo</span><kbd>Ctrl + S</kbd></div><div class="report-line"><span>Fechar formulário</span><kbd>Esc</kbd></div></dialog><input id="file-input" type="file" accept=".json,application/json" hidden>
-<dialog id="welcome"><select class="theme-select" data-theme-select aria-label="Tema visual" title="Escolher tema visual"></select><div class="welcome-mark">MONE<span>I</span></div><div class="eyebrow">BEM-VINDO AO MONEI</div><h2>As contas da casa,<br>em um só lugar.</h2><p>Comece com os saldos dos seus bancos, dinheiro vivo e VR. Depois adicione os cartões da casa e registre o que entra, sai e ainda vai vencer.</p><button class="primary wide" id="welcome-new">Começar pelos meus saldos →</button><button class="quiet wide" id="welcome-import">Abrir um arquivo salvo</button><button class="quiet wide" id="recover-btn" hidden>Continuar recuperação deste navegador</button><p class="note">Sem login e sem conexão com seus bancos. Uma cópia de recuperação fica neste navegador; use Salvar cópia ou Onde salvar para guardar seu arquivo no PC.</p></dialog>
-<dialog id="editor"><div class="dialog-heading"><h2 id="editor-title"></h2><button class="close" id="editor-close" aria-label="Fechar">×</button></div><form id="editor-form"><div id="fields" class="form-grid"></div><p id="form-error" class="error" role="alert"></p><div class="dialog-actions"><button class="quiet" type="button" id="editor-cancel">Cancelar</button><button class="primary" type="submit" id="editor-save">Salvar</button><button class="quiet" type="submit" id="save-another" data-another="true" hidden>Salvar e adicionar outro</button></div></form></dialog>
-<dialog id="settings"><div class="dialog-heading"><h2>Onde guardar seu JSON?</h2><button class="close" id="settings-close" aria-label="Fechar">×</button></div><p>Informe o caminho completo de um arquivo numa pasta que já existe no seu PC. Depois de ativar, cada alteração será salva nesse arquivo.</p><label>Caminho do arquivo<input id="save-path" placeholder="C:\Users\seu-usuario\Documents\minhas-financas.json"></label><p class="note">O arquivo anterior é mantido como .json.bak. Nenhum arquivo é enviado à internet. Sem caminho configurado, use “Baixar JSON”.</p><div class="dialog-actions"><button class="quiet" id="download-btn">Baixar JSON</button><button class="primary" id="enable-save">Salvar aqui e ativar automático</button></div><button class="text-btn" id="disable-save">Desativar salvamento no caminho</button><p id="settings-error" class="error"></p></dialog>
-<dialog id="confirmation" aria-labelledby="confirmation-title"><h2 id="confirmation-title">Confirmar alteração</h2><p id="confirmation-text"></p><form method="dialog" class="dialog-actions"><button class="quiet" value="cancel" autofocus>Cancelar</button><button class="primary" value="confirm">Confirmar</button></form></dialog></body></html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MONEI · Finanças da casa</title>
+  <link rel="stylesheet" href="/static/style.css?v=12">
+  <script defer src="/static/app.js?v=12"></script>
+  <link rel="stylesheet" href="/static/redesign.css?v=12">
+</head>
+<body>
+  <a class="skip-link" href="#page-title">Pular para o conteúdo</a>
+  <aside>
+    <div class="brand">
+      <b>m<span>i</span>.</b>
+      <div>MONEI<small>Seu dinheiro, com clareza.</small></div>
+    </div>
+    <nav aria-label="Navegação principal">
+      <button data-view="overview" class="selected">◈ <span>Visão geral</span></button>
+      <button data-view="entries">⇄ <span>Meus lançamentos</span></button>
+      <button data-view="cards">▰ <span>Cartões e faturas</span></button>
+      <button data-view="accounts">▣ <span>Saldos e contas</span></button>
+      <button data-view="future">↗ <span>Planejar o futuro</span></button>
+      <button data-view="debts">◷ <span>Outras dívidas</span></button>
+      <button data-view="reports">▤ <span>Relatórios</span></button>
+      <div class="nav-divider"></div>
+      <button data-view="people">♙ <span>Pessoas da casa</span></button>
+      <button data-view="preferences">⚙ <span>Configurações</span></button>
+    </nav>
+    <div class="aside-bottom">
+      <span class="dot"></span> Local e privado<br>
+      <small>Sem login. Sem nuvem.<br>Seus dados ficam no seu PC.</small>
+    </div>
+  </aside>
 
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">MENOS COMPLICAÇÃO, MAIS CONTROLE</div>
+        <div class="title-row">
+          <h1 id="page-title" tabindex="-1">Visão geral</h1>
+          <span id="save-state-pill" class="status-pill">Só no navegador</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="quiet" id="privacy-toggle" aria-pressed="false">Ocultar valores</button>
+        <button class="quiet icon-btn" id="shortcuts-btn" title="Atalhos do teclado" aria-label="Atalhos do teclado">⌨</button>
+        <select class="theme-select" data-theme-select aria-label="Tema visual" title="Escolher tema visual"></select>
+        <button class="quiet" id="import-btn">Abrir</button>
+        <button class="quiet" id="settings-btn">Arquivo / Pasta</button>
+        <button class="primary" id="save-btn">↓ Salvar cópia</button>
+      </div>
+    </header>
 
+    <div class="filebar">
+      <span id="file-status">Novo arquivo · recuperação automática neste navegador</span>
+      <div>
+        <button id="conflict-copy" class="text-btn" hidden>Salvar cópia separada</button>
+        <button id="undo-btn" class="text-btn">Desfazer</button>
+        <button id="finish-btn" class="text-btn">Salvar e encerrar</button>
+      </div>
+    </div>
+
+    <div id="message" role="status" aria-live="polite"></div>
+
+    <!-- VISÃO GERAL -->
+    <section id="overview" class="view">
+      <div class="section-heading">
+        <div>
+          <h2>Como estão as contas de casa?</h2>
+          <p>Dinheiro livre, benefícios e cartões separados. Sem misturar o que você tem com o que deve.</p>
+        </div>
+        <div class="actions">
+          <div class="month-stepper">
+            <button type="button" class="quiet" data-month-step="-1" data-month-target="overview-month" aria-label="Mês anterior">◀</button>
+            <input type="month" id="overview-month" aria-label="Mês da análise">
+            <button type="button" class="quiet" data-month-step="1" data-month-target="overview-month" aria-label="Próximo mês">▶</button>
+          </div>
+          <button class="primary" data-quick="expense">+ Novo lançamento</button>
+        </div>
+      </div>
+
+      <article class="cash-outlook" id="cash-outlook" aria-label="Resumo do próximo mês"></article>
+
+      <div class="quick-actions">
+        <button data-quick="expense"><b>− Saiu dinheiro</b><span>Pix, débito, dinheiro ou VR</span></button>
+        <button data-quick="income"><b>+ Recebi dinheiro</b><span>Salário, VR ou outra entrada</span></button>
+        <button data-quick="purchase"><b>▰ Comprei no cartão</b><span>À vista ou parcelado</span></button>
+        <button data-quick="future"><b>↗ Tenho um gasto futuro</b><span>Agende uma data e um valor</span></button>
+      </div>
+
+      <div class="metrics" id="metrics"></div>
+
+      <article class="panel" id="overview-people-panel" hidden>
+        <div class="panel-heading">
+          <h2>Gastos por pessoa</h2>
+          <button class="text-btn" data-view="people">Gerenciar pessoas →</button>
+        </div>
+        <div id="overview-people"></div>
+      </article>
+
+      <div class="household-strip">
+        <article class="panel">
+          <div class="panel-heading">
+            <h2>Onde está meu dinheiro?</h2>
+            <button class="text-btn" data-view="accounts">Gerenciar contas →</button>
+          </div>
+          <div id="overview-accounts"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-heading">
+            <h2>Faturas para pagar</h2>
+            <button class="text-btn" data-view="cards">Abrir faturas →</button>
+          </div>
+          <div id="overview-cards"></div>
+        </article>
+      </div>
+
+      <div class="columns">
+        <article class="panel">
+          <div class="panel-heading">
+            <h2>Para onde vai seu dinheiro</h2>
+          </div>
+          <div id="category-chart"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-heading">
+            <h2>Próximos compromissos</h2>
+            <button class="text-btn" data-view="future">Ver planejamento →</button>
+          </div>
+          <div id="upcoming"></div>
+        </article>
+      </div>
+
+      <article class="panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Seu saldo nos próximos meses</h2>
+            <p>Considerando lançamentos previstos, gastos fixos, faturas e dívidas.</p>
+          </div>
+        </div>
+        <div id="overview-projection"></div>
+      </article>
+    </section>
+
+    <!-- SALDOS E CONTAS -->
+    <section id="accounts" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Comece pelo dinheiro que você tem</h2>
+          <p>Banco é dinheiro disponível. Dinheiro vivo é uma carteira. VR fica separado para alimentação.</p>
+        </div>
+        <button class="primary" data-new="account">+ Adicionar saldo</button>
+      </div>
+      <div class="account-presets">
+        <span>Adicionar rapidamente:</span>
+        <button data-preset="Itaú">Itaú</button>
+        <button data-preset="Nubank">Nubank</button>
+        <button data-preset="PicPay">PicPay</button>
+        <button data-preset="Dinheiro vivo">Dinheiro vivo</button>
+        <button data-preset="Vale-refeição">Vale-refeição</button>
+      </div>
+      <div id="account-cards" class="cards"></div>
+    </section>
+
+    <!-- MEUS LANÇAMENTOS -->
+    <section id="entries" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Cada gasto no seu lugar</h2>
+          <p>Filtre por mês ou veja o histórico geral por conta, tipo, categoria e busca.</p>
+        </div>
+        <button class="primary" data-new="entry">+ Novo lançamento</button>
+      </div>
+
+      <article class="panel">
+        <div class="period-bar">
+          <div class="period-pills" role="group" aria-label="Período rápido">
+            <button type="button" class="quiet" data-entries-period="current">Este mês</button>
+            <button type="button" class="quiet" data-entries-period="prev">Mês passado</button>
+            <button type="button" class="quiet" data-entries-period="all">Todos (Geral)</button>
+          </div>
+          <div class="month-stepper">
+            <button type="button" class="quiet" data-month-step="-1" data-month-target="entries-month" aria-label="Mês anterior">◀</button>
+            <input type="month" id="entries-month" aria-label="Filtrar por mês">
+            <button type="button" class="quiet" data-month-step="1" data-month-target="entries-month" aria-label="Próximo mês">▶</button>
+          </div>
+          <button type="button" class="text-btn" id="entries-clear-filters" hidden>Limpar todos os filtros</button>
+        </div>
+
+        <div class="filters filters-extended">
+          <label>Tipo
+            <select id="entries-type-filter">
+              <option value="">Todos os tipos</option>
+              <option value="expense">Saídas / despesas</option>
+              <option value="income">Entradas / receitas</option>
+              <option value="transfer">Transferências</option>
+              <option value="card_payment">Pagamentos de fatura</option>
+            </select>
+          </label>
+          <label>Conta
+            <select id="entries-account-filter">
+              <option value="">Todas as contas</option>
+            </select>
+          </label>
+          <label>Categoria
+            <select id="category-filter">
+              <option value="">Todas</option>
+            </select>
+          </label>
+          <label>Situação
+            <select id="status-filter">
+              <option value="">Todas</option>
+              <option value="paid">Realizados</option>
+              <option value="planned">Previstos</option>
+            </select>
+          </label>
+          <label>Pessoa
+            <select id="person-filter">
+              <option value="">Todas as pessoas</option>
+            </select>
+          </label>
+          <label>Buscar
+            <input type="search" id="search" placeholder="Descrição ou categoria">
+          </label>
+        </div>
+
+        <div class="metrics entries-summary" id="entries-summary"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Data</th>
+                <th>Descrição / categoria</th>
+                <th>Conta</th>
+                <th>Valor</th>
+                <th>Situação</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="entry-rows"></tbody>
+          </table>
+        </div>
+        <div id="entry-empty"></div>
+        <div id="entry-pagination" class="pagination" aria-label="Paginação dos lançamentos" hidden></div>
+      </article>
+    </section>
+
+    <!-- CARTÕES E FATURAS -->
+    <section id="cards" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Cartões e faturas com clareza</h2>
+          <p>Escolha o mês e clique em um cartão para ver exatamente o saldo anterior, compras do mês e pagamentos.</p>
+        </div>
+        <div class="actions">
+          <button class="quiet" data-new="card">+ Cadastrar cartão</button>
+          <button class="primary" data-quick="purchase">+ Compra no cartão</button>
+        </div>
+      </div>
+
+      <article class="panel invoice-toolbar">
+        <div class="month-stepper">
+          <button type="button" class="quiet" data-month-step="-1" data-month-target="card-month" aria-label="Fatura anterior">◀</button>
+          <label class="inline-label">Faturas com vencimento em
+            <input id="card-month" type="month">
+          </label>
+          <button type="button" class="quiet" data-month-step="1" data-month-target="card-month" aria-label="Próxima fatura">▶</button>
+          <button type="button" class="text-btn" id="card-current-month">Mês atual</button>
+        </div>
+        <div id="cards-month-summary" class="cards-month-summary"></div>
+      </article>
+
+      <div id="card-cards" class="cards"></div>
+
+      <article class="panel invoice-detail-panel" id="card-invoice-detail" hidden></article>
+
+      <article class="panel" id="card-all-purchases">
+        <div class="panel-heading">
+          <div>
+            <h2>Todas as compras e parcelamentos</h2>
+            <p>Filtre por cartão, mês da fatura ou alterne entre visão agrupada por compra e parcela por parcela.</p>
+          </div>
+        </div>
+        <div class="filters filters-purchases">
+          <label>Cartão
+            <select id="purchases-card-filter">
+              <option value="">Todos os cartões</option>
+            </select>
+          </label>
+          <label>Visualização
+            <select id="purchases-view-mode">
+              <option value="grouped">Agrupado por compra (recomendado)</option>
+              <option value="installments">Parcela por parcela</option>
+            </select>
+          </label>
+          <label>Fatura (opcional)
+            <input type="month" id="purchases-month-filter" aria-label="Filtrar compras por mês da fatura">
+          </label>
+          <label>Buscar compra
+            <input type="search" id="purchases-search" placeholder="Descrição ou categoria">
+          </label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead id="purchases-table-head"></thead>
+            <tbody id="purchase-rows"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- OUTRAS DÍVIDAS -->
+    <section id="debts" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Empréstimos e outras dívidas</h2>
+          <p>Para cartões, use Cartões e faturas. Aqui ficam empréstimos e outros valores a pagar.</p>
+        </div>
+        <button class="primary" data-new="debt">+ Adicionar dívida</button>
+      </div>
+      <div id="debt-cards" class="cards"></div>
+      <p class="note">Registrar uma dívida não retira dinheiro da conta. Cada pagamento registrado reduz o saldo da conta e a dívida uma única vez. Juros futuros devem ser incluídos no valor informado ou em lançamentos separados.</p>
+    </section>
+
+    <!-- PLANEJAR O FUTURO -->
+    <section id="future" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Veja o futuro antes de gastar</h2>
+          <p>Orçamentos, contas fixas e projeção: tudo no mês e dia em que vai sair do banco.</p>
+        </div>
+        <div class="actions">
+          <button class="quiet" data-new="entry-planned">+ Gasto futuro</button>
+          <button class="primary" data-new="rule">+ Conta fixa ou receita mensal</button>
+        </div>
+      </div>
+
+      <article class="panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Orçamentos por categoria</h2>
+            <p>Um limite para cada prioridade. Gastos e parcelas atualizam os valores automaticamente.</p>
+          </div>
+          <div class="actions">
+            <div class="month-stepper">
+              <button type="button" class="quiet" data-month-step="-1" data-month-target="budget-month" aria-label="Mês anterior">◀</button>
+              <input type="month" id="budget-month" aria-label="Mês dos orçamentos">
+              <button type="button" class="quiet" data-month-step="1" data-month-target="budget-month" aria-label="Próximo mês">▶</button>
+            </div>
+            <button type="button" class="quiet" id="copy-budgets-btn" hidden>Copiar do mês anterior</button>
+            <button class="primary" data-new="budget">+ Definir orçamento</button>
+          </div>
+        </div>
+        <div id="budget-list" class="budget-grid"></div>
+      </article>
+
+      <article class="panel date-simulator">
+        <div>
+          <h2>Quanto vai sobrar até uma data?</h2>
+          <p>Inclui faturas, parcelas, compromissos e receitas previstas. Não usa seu VR para pagar contas.</p>
+        </div>
+        <label>Quero olhar até<input id="forecast-date" type="date"></label>
+        <div id="day-summary"></div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-heading">
+          <h2>Projeção de dinheiro livre (sem VR)</h2>
+          <select id="horizon" aria-label="Horizonte da projeção">
+            <option value="6">Próximos 6 meses</option>
+            <option value="12">Próximos 12 meses</option>
+          </select>
+        </div>
+        <div id="future-projection"></div>
+        <p class="note">VR é mostrado separado e não compõe o saldo livre. É uma estimativa, não uma garantia. Pendências vencidas entram a partir de hoje.</p>
+      </article>
+
+      <div class="columns">
+        <article class="panel">
+          <h2>Contas fixas e receitas mensais</h2>
+          <div id="rules-list"></div>
+        </article>
+        <article class="panel">
+          <h2>Agenda prevista</h2>
+          <div id="future-list"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- RELATÓRIOS -->
+    <section id="reports" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Seu mês em detalhes</h2>
+          <p>Relatório de entradas, saídas, comparativo mensal e gastos por categoria.</p>
+        </div>
+        <div class="actions">
+          <div class="month-stepper">
+            <button type="button" class="quiet" data-month-step="-1" data-month-target="report-month" aria-label="Mês anterior">◀</button>
+            <input type="month" id="report-month" aria-label="Mês do relatório">
+            <button type="button" class="quiet" data-month-step="1" data-month-target="report-month" aria-label="Próximo mês">▶</button>
+          </div>
+          <select id="report-person" aria-label="Filtrar relatório por pessoa">
+            <option value="">Todas as pessoas</option>
+          </select>
+          <button class="quiet" id="csv-btn">Exportar CSV</button>
+          <button class="primary" id="print-btn">Imprimir / salvar PDF</button>
+        </div>
+      </div>
+      <div class="print-title">
+        <h2>Relatório financeiro pessoal</h2>
+        <p id="print-period"></p>
+      </div>
+      <div id="report-metrics" class="metrics"></div>
+      <article class="panel" id="report-people-panel">
+        <h2>Quem gastou no mês?</h2>
+        <div id="report-people"></div>
+      </article>
+      <div class="columns">
+        <article class="panel">
+          <h2>Gastos por categoria</h2>
+          <div id="report-categories"></div>
+        </article>
+        <article class="panel">
+          <h2>Resumo do período</h2>
+          <div id="report-summary"></div>
+        </article>
+      </div>
+      <article class="panel">
+        <div class="panel-heading">
+          <h2>Lançamentos realizados</h2>
+          <input type="search" id="report-search" placeholder="Filtrar lançamentos do relatório">
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Data</th>
+                <th>Descrição</th>
+                <th>Categoria</th>
+                <th>Tipo</th>
+                <th>Valor</th>
+              </tr>
+            </thead>
+            <tbody id="report-rows"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- PESSOAS -->
+    <section id="people" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Uma visão só sua, ou de quem mora com você.</h2>
+          <p>Opcional: use apenas seu perfil ou adicione as pessoas da casa. Pessoa que gastou e conta que pagou são informações diferentes.</p>
+        </div>
+        <button class="primary" data-new="person">+ Adicionar pessoa</button>
+      </div>
+      <div id="people-cards" class="people-grid"></div>
+      <article class="panel small-note">
+        <h2>Como funciona</h2>
+        <p>Você pode registrar “Ian gastou R$ 100” usando uma conta de outra pessoa. O dinheiro sai da conta escolhida, e o gasto aparece no relatório de Ian. Cada cartão também tem seu próprio titular.</p>
+      </article>
+    </section>
+
+    <!-- CONFIGURAÇÕES -->
+    <section id="preferences" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>Deixe o MONEI do seu jeito</h2>
+          <p>Estas preferências ficam salvas neste navegador.</p>
+        </div>
+      </div>
+      <div class="settings-layout">
+        <article class="panel">
+          <h2>Aparência</h2>
+          <p class="note">Escolha um tema. Você vê a mudança na hora.</p>
+          <div id="theme-options" class="theme-options"></div>
+        </article>
+        <article class="panel">
+          <h2>Espaço na tela</h2>
+          <div class="segmented" id="density-options">
+            <button data-density="compact">Compacto</button>
+            <button data-density="comfortable">Confortável</button>
+          </div>
+          <p class="note">Compacto reduz espaçamentos, cartões e tabelas para mostrar mais informação.</p>
+          <label class="toggle-line"><span>Mostrar gráfico de projeção na visão geral</span><input type="checkbox" id="show-chart" checked></label>
+          <label class="toggle-line"><span>Reduzir animações</span><input type="checkbox" id="reduce-motion"></label>
+        </article>
+        <article class="panel">
+          <h2>Modo de uso</h2>
+          <p id="household-mode"></p>
+          <button class="quiet" data-view="people">Gerenciar meu perfil e pessoas</button>
+          <p class="note">Com uma pessoa, o MONEI usa seu perfil nos lançamentos. Ao adicionar outra, os formulários passam a pedir quem gastou ou recebeu.</p>
+        </article>
+        <article class="panel">
+          <h2>Dados e arquivo</h2>
+          <p class="note">Os dados ficam no seu navegador e no arquivo JSON que você escolher. Nenhum dado vai para a nuvem.</p>
+          <div class="actions">
+            <button class="quiet" id="preferences-save-location">Escolher pasta / arquivo</button>
+            <button class="quiet" id="preferences-export">Salvar cópia</button>
+            <button class="text-btn" id="preferences-import">Abrir arquivo salvo</button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <footer>
+      MONEI · Seus dados ficam com você.
+      <button class="text-btn" id="new-btn">Começar outro arquivo</button>
+    </footer>
+  </main>
+
+  <!-- MODAIS -->
+  <dialog id="shortcuts">
+    <div class="dialog-heading">
+      <h2>Mais rápido pelo teclado</h2>
+      <button class="close" id="shortcuts-close" aria-label="Fechar">×</button>
+    </div>
+    <div class="report-line"><span>Novo lançamento</span><kbd>N</kbd></div>
+    <div class="report-line"><span>Buscar lançamentos</span><kbd>/</kbd></div>
+    <div class="report-line"><span>Salvar arquivo</span><kbd>Ctrl + S</kbd></div>
+    <div class="report-line"><span>Fechar formulário</span><kbd>Esc</kbd></div>
+  </dialog>
+
+  <input id="file-input" type="file" accept=".json,application/json" hidden>
+
+  <dialog id="welcome">
+    <select class="theme-select" data-theme-select aria-label="Tema visual" title="Escolher tema visual"></select>
+    <div class="welcome-mark">MONE<span>I</span></div>
+    <div class="eyebrow">BEM-VINDO AO MONEI</div>
+    <h2>As contas da casa,<br>em um só lugar.</h2>
+    <p>Comece com os saldos dos seus bancos, dinheiro vivo e VR. Depois adicione os cartões da casa e acompanhe suas faturas e lançamentos sem confusão.</p>
+    <button class="primary wide" id="welcome-new">Começar pelos meus saldos →</button>
+    <button class="quiet wide" id="welcome-import">Abrir um arquivo JSON do PC</button>
+    <button class="quiet wide" id="recover-btn" hidden>Continuar sessão anterior deste navegador</button>
+    <div id="welcome-recent" class="welcome-recent" hidden></div>
+    <p class="note">Sem login e sem conexão com bancos. Use "Arquivo / Pasta" no topo para salvar automaticamente numa pasta do seu PC.</p>
+  </dialog>
+
+  <dialog id="editor">
+    <div class="dialog-heading">
+      <h2 id="editor-title"></h2>
+      <button class="close" id="editor-close" aria-label="Fechar">×</button>
+    </div>
+    <form id="editor-form">
+      <div id="fields" class="form-grid"></div>
+      <p id="form-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="quiet" type="button" id="editor-cancel">Cancelar</button>
+        <button class="primary" type="submit" id="editor-save">Salvar</button>
+        <button class="quiet" type="submit" id="save-another" data-another="true" hidden>Salvar e adicionar outro</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settings" class="settings-dialog">
+    <div class="dialog-heading">
+      <h2>Arquivo e pasta de salvamento</h2>
+      <button class="close" id="settings-close" aria-label="Fechar">×</button>
+    </div>
+    <div id="storage-recents"></div>
+    <details class="storage-browser-details">
+      <summary>Navegar nas pastas do computador</summary>
+      <div id="storage-browser"></div>
+    </details>
+    <label class="storage-manual-label">Caminho do arquivo (.json)
+      <input id="save-path" placeholder="C:\Users\seu-usuario\Documents\MONEI\financas-da-casa.json">
+    </label>
+    <p class="note">A versão anterior é preservada em <code>.json.bak</code> antes de cada gravação.</p>
+    <div class="dialog-actions">
+      <button class="quiet" type="button" id="download-btn">Baixar cópia JSON</button>
+      <button class="primary" type="button" id="enable-save">Salvar aqui e ativar automático</button>
+    </div>
+    <button class="text-btn" type="button" id="disable-save">Desativar salvamento automático</button>
+    <p id="settings-error" class="error"></p>
+  </dialog>
+
+  <dialog id="confirmation" aria-labelledby="confirmation-title">
+    <h2 id="confirmation-title">Confirmar alteração</h2>
+    <p id="confirmation-text"></p>
+    <form method="dialog" class="dialog-actions">
+      <button class="quiet" value="cancel" autofocus>Cancelar</button>
+      <button class="primary" value="confirm">Confirmar</button>
+    </form>
+  </dialog>
+</body>
+</html>

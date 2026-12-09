@@ -49,3 +49,91 @@
  #confirmation-text{font-size:14px;line-height:1.7}
  @media(max-width:650px){.theme-select{max-width:140px;font-size:12px}#confirmation .dialog-actions{flex-direction:column}#confirmation .dialog-actions button{width:100%}}
 }
+
+/* Reestruturação v1.2: cabeçalho limpo, filtros gerais, detalhamento de fatura, abas no modal e seletor de pastas */
+@media screen {
+ main{min-width:0;overflow-x:clip}
+ header{gap:16px}
+ .header-actions{gap:6px;flex-wrap:wrap;justify-content:flex-end}
+ .header-actions .quiet,.header-actions .primary{padding:8px 11px;min-height:38px;font-size:12px}
+ .header-actions .icon-btn{padding:8px 10px;min-width:38px}
+ .header-actions .theme-select{min-height:38px;padding:7px 10px;max-width:130px}
+ .title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px}
+ .title-row h1{margin:0;font-size:28px}
+ .status-pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--raised);color:var(--muted);border:1px solid var(--line)}
+ .status-pill.ok{background:var(--soft);color:var(--accent);border-color:var(--accent)}
+ .status-pill.warn{background:#fdecea;color:var(--red);border-color:var(--red)}
+
+ .month-stepper{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap}
+ .month-stepper>button.quiet{min-width:36px;min-height:38px;padding:6px 10px;flex-shrink:0}
+ .month-stepper input[type="month"]{min-height:38px;width:auto}
+ .inline-label{flex-direction:row;align-items:center;gap:10px;font-size:12px;white-space:nowrap}
+ .invoice-toolbar{flex-wrap:wrap;gap:14px}
+
+ .period-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+ .period-pills{display:flex;gap:6px;flex-wrap:wrap}
+ .period-pills button.selected{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+
+ .filters-extended{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));margin-bottom:18px}
+ .filters-purchases{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:16px}
+ .entries-summary{margin-bottom:18px;grid-template-columns:repeat(4,minmax(0,1fr))}
+ .entries-summary .metric{padding:14px 16px;background:var(--raised)}
+ .entries-summary .metric strong{font-size:20px;margin:6px 0 4px}
+ .amount-pos{color:var(--accent);font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+ .amount-neg{color:var(--red);font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+ .amount-neutral{color:var(--muted);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+ .cards-month-summary{font-size:13px;color:var(--muted)}
+ .cards-month-summary b{color:var(--ink)}
+ .selectable-card{cursor:pointer;position:relative}
+ .selectable-card.is-selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),0 10px 26px #00000012;background:linear-gradient(180deg,var(--soft) 0%,var(--surface) 45%)}
+ .selectable-card .panel-heading{margin-bottom:8px}
+ .invoice-detail-panel{border-color:var(--accent);border-width:1.5px;min-width:0}
+ .invoice-math-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0 22px}
+ .invoice-math-box{background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+ .invoice-math-box span{display:block;font-size:11px;color:var(--muted)}
+ .invoice-math-box strong{display:block;font-size:22px;margin:8px 0 4px;font-variant-numeric:tabular-nums}
+ .invoice-math-box small{display:block;font-size:11px;color:var(--muted)}
+ .invoice-columns{align-items:start;margin-top:8px}
+ .invoice-columns>div{min-width:0}
+ .invoice-columns h3{margin:0 0 12px;font-size:14px;color:var(--ink)}
+ .invoice-items-list{border:1px solid var(--line);border-radius:12px;padding:4px 14px;background:var(--surface)}
+
+ .mode-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;background:var(--raised);padding:5px;border-radius:11px;margin-bottom:4px}
+ .mode-tab{background:transparent;color:var(--muted);padding:9px 8px;border-radius:8px;font-size:12px;font-weight:600;text-align:center}
+ .mode-tab:hover{color:var(--ink);background:var(--surface)}
+ .mode-tab.selected{background:var(--accent);color:var(--accent-text)}
+
+ .settings-dialog{width:min(700px,calc(100vw - 28px))}
+ .storage-quick-card{display:flex;flex-direction:column;gap:8px;padding:16px;border-radius:12px;background:var(--soft);border:1px solid var(--accent);margin-bottom:16px}
+ .storage-quick-card b{font-size:13px;word-break:break-all}
+ .storage-quick-card span{font-size:12px;color:var(--muted)}
+ .storage-subtitle{font-size:13px;margin:12px 0 8px}
+ .storage-file-list{display:grid;gap:8px;margin-bottom:14px}
+ .storage-file-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+ .storage-file-row b{display:block;font-size:13px}
+ .storage-file-row small{display:block;font-size:10px;color:var(--muted);word-break:break-all}
+ .storage-browser-details{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
+ .storage-browser-details summary{cursor:pointer;font-weight:600;font-size:12px}
+ .storage-browser-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:10px 0}
+ .storage-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+ .storage-chips button{font-size:11px;padding:7px 10px;min-height:34px}
+ .storage-manual-label{margin-top:12px}
+ .welcome-recent{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:6px}
+ .welcome-recent .note{margin:0 0 4px}
+
+ @media(max-width:1200px){
+  .invoice-math-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ }
+ @media(max-width:900px){
+  .entries-summary{grid-template-columns:1fr 1fr}
+ }
+ @media(max-width:650px){
+  .filters-extended,.filters-purchases{grid-template-columns:1fr}
+  .invoice-math-grid{grid-template-columns:1fr 1fr}
+  .mode-tabs{grid-template-columns:1fr 1fr}
+  .storage-file-row{flex-direction:column;align-items:start}
+  .inline-label{flex-direction:column;align-items:start}
+  .month-stepper{flex-wrap:wrap}
+ }
+}

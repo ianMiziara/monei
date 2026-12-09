@@ -31,7 +31,120 @@ async def local_requests(request: Request, call_next):
 
 @app.get('/api/version')
 def version():
-    return {'app': 'personal-finance-json', 'version': '1.1.0'}
+    return {'app': 'personal-finance-json', 'version': '1.1.0', 'edition': 'restructured'}
+
+def _candidate_roots():
+    home = Path.home()
+    candidates = [
+        home / 'Documents' / 'MONEI',
+        home / 'OneDrive' / 'Documents' / 'MONEI',
+        home / 'Documents',
+        home / 'OneDrive' / 'Documents',
+        home / 'Desktop',
+        home / 'OneDrive' / 'Desktop',
+        home,
+    ]
+    seen = set()
+    result = []
+    for item in candidates:
+        resolved = str(item)
+        if resolved in seen:
+            continue
+        if item.is_dir() or item.name == 'MONEI' and item.parent.is_dir():
+            seen.add(resolved)
+            result.append(item)
+    return result
+
+@app.get('/api/storage-info')
+def storage_info():
+    home = Path.home()
+    docs = home / 'OneDrive' / 'Documents' if (home / 'OneDrive' / 'Documents').is_dir() else (home / 'Documents' if (home / 'Documents').is_dir() else home)
+    default_dir = docs / 'MONEI'
+    suggested = default_dir / 'financas-da-casa.json'
+    quick_dirs = []
+    files = []
+    seen_files = set()
+    for folder in _candidate_roots():
+        if folder.is_dir():
+            quick_dirs.append({'name': folder.name or str(folder), 'path': str(folder)})
+            try:
+                for entry in sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+                    if entry.is_file() and entry.suffix.lower() == '.json' and not entry.name.startswith('.'):
+                        key = str(entry)
+                        if key not in seen_files:
+                            seen_files.add(key)
+                            files.append({'name': entry.name, 'path': key, 'size': entry.stat().st_size})
+            except OSError:
+                continue
+    return {
+        'default_dir': str(default_dir),
+        'suggested_path': str(suggested),
+        'quick_dirs': quick_dirs[:6],
+        'recent_files': files[:15],
+    }
+
+@app.post('/api/browse-dir')
+async def browse_dir(request: Request):
+    try:
+        raw = await request.body()
+        body = json.loads(raw) if raw else {}
+        if not isinstance(body, dict):
+            raise ValueError('Requisição inválida.')
+        raw_dir = body.get('dir')
+        if raw_dir:
+            current = Path(str(raw_dir)).expanduser()
+        else:
+            home = Path.home()
+            current = home / 'OneDrive' / 'Documents' if (home / 'OneDrive' / 'Documents').is_dir() else (home / 'Documents' if (home / 'Documents').is_dir() else home)
+        if not current.is_dir():
+            raise ValueError('Pasta não encontrada.')
+        dirs, files = [], []
+        for entry in sorted(current.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            if entry.name.startswith('.'):
+                continue
+            if entry.is_dir():
+                dirs.append({'name': entry.name, 'path': str(entry)})
+            elif entry.is_file() and entry.suffix.lower() == '.json':
+                files.append({'name': entry.name, 'path': str(entry), 'size': entry.stat().st_size})
+        parent = str(current.parent) if current.parent != current else None
+        return {'dir': str(current), 'parent': parent, 'dirs': dirs[:200], 'files': files[:200]}
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+@app.post('/api/ensure-dir')
+async def ensure_dir(request: Request):
+    try:
+        body = json.loads(await request.body())
+        if not isinstance(body, dict) or not isinstance(body.get('dir'), str):
+            raise ValueError('Informe o caminho da pasta.')
+        folder = Path(body['dir']).expanduser()
+        if not folder.is_absolute():
+            raise ValueError('Informe um caminho absoluto.')
+        if not folder.parent.is_dir():
+            raise ValueError('A pasta pai não existe.')
+        folder.mkdir(exist_ok=True)
+        return {'dir': str(folder)}
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+@app.post('/api/open-file')
+async def open_file(request: Request):
+    try:
+        body = json.loads(await request.body())
+        if not isinstance(body, dict):
+            raise ValueError('Informe o caminho do arquivo.')
+        target = target_path(body.get('path'))
+        if not target.is_file():
+            raise ValueError('Arquivo não encontrado.')
+        if target.stat().st_size > MAX_BYTES:
+            raise ValueError('Arquivo excede 25 MB.')
+        with SAVE_LOCK:
+            data = target.read_bytes()
+            document = validate_document(json.loads(data.decode('utf-8-sig')))
+            etag = hashlib.sha256(data).hexdigest()
+        return {'path': str(target), 'etag': etag, 'document': document}
+    except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 @app.get('/')
 def index():

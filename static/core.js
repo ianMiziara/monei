@@ -89,3 +89,42 @@ export function dayProjection(doc,day,start=today()){if(!validDate(day)||day<sta
 export function report(doc,month,personId=''){const bank=doc.entries.filter(e=>e.status==='paid'&&e.date<=today()&&e.date.startsWith(month)&&(!personId||e.person_id===personId));const purchases=(doc.purchases||[]).filter(p=>p.invoice_month===month&&(!personId||p.person_id===personId)).map(p=>({...p,purchase_date:p.date,date:monthDate(p.invoice_month,(doc.cards||[]).find(c=>c.id===p.card_id)?.due_day||1),type:'expense',credit:true,account_id:p.card_id}));const entries=[...bank,...purchases];const income=bank.filter(e=>e.type==='income').reduce((s,e)=>s+e.amount_cents,0),expense=entries.filter(e=>e.type==='expense').reduce((s,e)=>s+e.amount_cents,0);const cashExpense=bank.filter(e=>['expense','card_payment'].includes(e.type)).reduce((s,e)=>s+e.amount_cents,0);const cardPayments=bank.filter(e=>e.type==='card_payment').reduce((s,e)=>s+e.amount_cents,0);const categories=Object.create(null);for(const e of entries.filter(e=>e.type==='expense'))categories[e.category||'Outros']=(categories[e.category||'Outros']||0)+e.amount_cents;const byPerson=Object.create(null);for(const e of entries.filter(e=>e.type==='expense'))byPerson[e.person_id]=(byPerson[e.person_id]||0)+e.amount_cents;return {income,expense,cashExpense,cardPayments,byPerson:Object.entries(byPerson).sort((a,b)=>b[1]-a[1]),result:income-expense,categories:Object.entries(categories).sort((a,b)=>b[1]-a[1]),entries};}
 
 export function budgetSummary(doc,month){const actual=Object.assign(Object.create(null),Object.fromEntries(report(doc,month).categories));return (doc.budgets||[]).filter(b=>b.month===month).map(b=>({...b,spent:actual[b.category]||0,remaining:b.limit_cents-(actual[b.category]||0)}));}
+export function shiftMonth(month,delta){return addMonths(month+'-01',delta).slice(0,7);}
+export function invoiceDetails(doc,cardId,month,cutoff='9999-12-31'){
+ const card=(doc.cards||[]).find(c=>c.id===cardId);
+ if(!card)return null;
+ const opening_debt=card.opening_month===month?(card.opening_debt_cents||0):0;
+ const purchases=(doc.purchases||[]).filter(p=>p.card_id===cardId&&p.invoice_month===month).sort((a,b)=>a.date.localeCompare(b.date)||a.description.localeCompare(b.description));
+ const payments=(doc.entries||[]).filter(e=>e.type==='card_payment'&&e.card_id===cardId&&e.invoice_month===month&&e.status==='paid'&&e.date<=cutoff).sort((a,b)=>b.date.localeCompare(a.date));
+ const purchases_total=purchases.reduce((s,p)=>s+p.amount_cents,0);
+ const total=opening_debt+purchases_total;
+ const paid=payments.reduce((s,e)=>s+e.amount_cents,0);
+ return {card,month,due_date:monthDate(month,card.due_day),closing_date:monthDate(month,card.closing_day),opening_debt,purchases_total,purchases,payments,total,paid,remaining:Math.max(0,total-paid)};
+}
+export function purchaseGroups(doc){
+ const groups=new Map();
+ for(const p of doc.purchases||[]){
+  if(!groups.has(p.group_id))groups.set(p.group_id,[]);
+  groups.get(p.group_id).push(p);
+ }
+ return [...groups.values()].map(parts=>{
+  parts.sort((a,b)=>a.installment-b.installment);
+  const first=parts[0],last=parts[parts.length-1];
+  return {group_id:first.group_id,card_id:first.card_id,person_id:first.person_id,description:first.description,category:first.category||'Compras',date:first.date,installments:first.installments,total_cents:parts.reduce((s,x)=>s+x.amount_cents,0),installment_cents:first.amount_cents,first_month:first.invoice_month,last_month:last.invoice_month,parts};
+ }).sort((a,b)=>b.date.localeCompare(a.date)||a.description.localeCompare(b.description));
+}
+export function suggestionCatalog(doc){
+ const map=new Map();
+ for(const e of [...(doc.entries||[])].sort((a,b)=>a.date.localeCompare(b.date))){
+  const key=(e.description||'').trim().toLocaleLowerCase('pt-BR');
+  if(!key||e.type==='card_payment')continue;
+  map.set(key,{description:e.description.trim(),category:e.category||'Outros',account_id:e.account_id,type:e.type,person_id:e.person_id});
+ }
+ for(const p of [...(doc.purchases||[])].sort((a,b)=>a.date.localeCompare(b.date))){
+  const key=(p.description||'').trim().toLocaleLowerCase('pt-BR');
+  if(!key)continue;
+  const prev=map.get(key);
+  map.set(key,{description:p.description.trim(),category:p.category||'Compras',account_id:prev?.account_id||'',card_id:p.card_id,type:prev?.type||'expense',person_id:p.person_id});
+ }
+ return [...map.values()].sort((a,b)=>a.description.localeCompare(b.description,'pt-BR'));
+}

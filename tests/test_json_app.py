@@ -89,3 +89,22 @@ def test_broken_reference_is_rejected(tmp_path):
 def test_new_design_is_served():
     with TestClient(app) as client:
         assert client.get('/static/redesign.css').status_code==200
+
+def test_storage_browse_and_open_file(tmp_path):
+    target = tmp_path / 'casa.json'
+    doc = document()
+    with TestClient(app) as client:
+        info = client.get('/api/storage-info')
+        assert info.status_code == 200
+        assert 'suggested_path' in info.json()
+        assert client.post('/api/save', json={'path': str(target), 'document': doc}).status_code == 200
+        listed = client.post('/api/browse-dir', json={'dir': str(tmp_path)})
+        assert listed.status_code == 200
+        assert [f['name'] for f in listed.json()['files']] == ['casa.json']
+        opened = client.post('/api/open-file', json={'path': str(target)})
+        assert opened.status_code == 200
+        assert opened.json()['document'] == doc
+        assert opened.json()['etag']
+        sub = tmp_path / 'MONEI'
+        assert client.post('/api/ensure-dir', json={'dir': str(sub)}).status_code == 200
+        assert sub.is_dir()
