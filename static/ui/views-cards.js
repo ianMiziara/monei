@@ -42,7 +42,7 @@ function renderCards() {
 
     const topRow = el('div', undefined, 'panel-heading');
     topRow.append(
-      el('span', personName(doc, c.person_id), 'pill done'),
+      el('span', doc.people.length > 1 ? personName(doc, c.person_id) : (c.last_four ? '•••• ' + c.last_four : 'Cartão'), 'pill done'),
       el('span', isSelected ? 'Selecionado' : 'Clique para abrir', 'pill' + (isSelected ? ' done' : ''))
     );
 
@@ -51,18 +51,38 @@ function renderCards() {
     const fill = el('div', undefined, 'bar-fill');
     fill.style.width = progressPct + '%';
     track.append(fill);
+    const usage = cardUsage(doc, c);
+    const limitBox = el('div', undefined, 'limit-box');
+    if (usage.limit) {
+      const lt = el('div', undefined, 'bar-track meter');
+      const lf = el('div', undefined, 'bar-fill level-' + usage.level);
+      lf.style.width = Math.min(100, usage.pct) + '%';
+      lt.append(lf);
+      lt.setAttribute('role', 'meter');
+      lt.setAttribute('aria-valuemin', '0');
+      lt.setAttribute('aria-valuemax', '100');
+      lt.setAttribute('aria-valuenow', String(Math.round(usage.pct)));
+      lt.setAttribute('aria-label', 'Limite usado');
+      limitBox.append(
+        el('small', `Limite usado: ${Math.round(usage.pct)}% · ${money(usage.used)} de ${money(usage.limit)}`, usage.level === 'over' ? 'negative' : ''),
+        lt,
+        el('small', usage.available >= 0 ? `Disponível: ${money(usage.available)}` : `Acima do limite em ${money(-usage.available)}`, 'note-inline')
+      );
+    } else {
+      limitBox.append(el('small', 'Comprometido no cartão (com parcelas futuras): ' + money(totalDebt), 'note-inline'), button('Informar limite', () => edit('card', c.id), 'text-btn'));
+    }
 
     card.append(
       topRow,
       el('h3', c.name),
       el('span', c.last_four ? '•••• ' + c.last_four : 'Sem 4 dígitos', 'card-digits'),
-      el('p', `Fatura de ${monthText(month)} · vence dia ${c.due_day} (fecha dia ${c.closing_day})`),
+      el('p', `Fatura de ${monthText(month)} · Fecha ${dateText(closingDate(c, month))} · Vence ${dateText(dueDate(c, month))}`),
       el('div', money(det.remaining), 'amount'),
       el('p', det.total > 0
         ? `Total da fatura: ${money(det.total)} · Já pago: ${money(det.paid)} (${progressPct}%)`
         : 'Nenhuma compra ou saldo nesta fatura.'),
       track,
-      el('p', 'Comprometido total (com futuras): ' + money(totalDebt), 'note')
+      limitBox
     );
 
     const actions = el('div', undefined, 'actions');
@@ -73,7 +93,7 @@ function renderCards() {
         source_id: c.id,
         card_id: c.id,
         invoice_month: month,
-        description: `Fatura ${cardLabel(doc, c)} (${monthText(month)})`,
+        description: `Fatura ${c.name} (${monthText(month)})`,
         amount_cents: det.remaining,
         account_id: '',
         category: 'Fatura de cartão'
@@ -82,7 +102,7 @@ function renderCards() {
     actions.append(
       button('+ Compra', () => edit('purchase', null, { card_id: c.id })),
       button('Editar cartão', () => edit('card', c.id)),
-      button('Remover', () => remove('cards', c.id))
+      button('Excluir', () => remove('cards', c.id), 'text-btn danger-text')
     );
     card.append(actions);
     root.append(card);
@@ -90,8 +110,7 @@ function renderCards() {
 
   renderInvoiceDetail(month);
   renderCardPurchasesTable();
-  markSensitive();
-}
+  }
 
 function renderInvoiceDetail(month) {
   const detailRoot = $('#card-invoice-detail');
@@ -108,7 +127,7 @@ function renderInvoiceDetail(month) {
   titleWrap.append(
     el('span', 'DETALHAMENTO DA FATURA', 'eyebrow'),
     el('h2', `${det.card.name}${det.card.last_four ? ' •••• ' + det.card.last_four : ''} · ${monthLongText(month)}`),
-    el('p', `Titular: ${personName(doc, det.card.person_id)} · Fecha dia ${det.card.closing_day} (${dateText(det.closing_date)}) · Vence dia ${det.card.due_day} (${dateText(det.due_date)})`)
+    el('p', `${doc.people.length > 1 ? 'Titular: ' + personName(doc, det.card.person_id) + ' · ' : ''}Fecha ${dateText(det.closing_date)} · Vence ${dateText(det.due_date)} · Compras de ${dateText(cycleStart(det.card, month))} a ${dateText(addDays(det.closing_date, -1))}`)
   );
   const headActions = el('div', undefined, 'actions');
   headActions.append(
@@ -121,7 +140,7 @@ function renderInvoiceDetail(month) {
       source_id: det.card.id,
       card_id: det.card.id,
       invoice_month: month,
-      description: `Fatura ${cardLabel(doc, det.card)} (${monthText(month)})`,
+      description: `Fatura ${det.card.name} (${monthText(month)})`,
       amount_cents: det.remaining,
       account_id: '',
       category: 'Fatura de cartão'
@@ -166,14 +185,14 @@ function renderInvoiceDetail(month) {
       const d = el('div', undefined, 'detail');
       d.append(
         el('b', `${p.description} (${p.installment}/${p.installments})`),
-        el('small', `Compra em ${dateText(p.date)} · ${p.category || 'Compras'} · ${personName(doc, p.person_id)}`)
+        el('small', [`Compra em ${dateText(p.date)}`, p.category || 'Compras', doc.people.length > 1 ? (p.split_people?.length > 1 ? 'dividido: ' + p.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, p.person_id)) : '', tagsText(p.tags)].filter(Boolean).join(' · '))
       );
       const acts = el('div', undefined, 'item-actions');
       acts.append(
         button('Editar', () => edit('purchase', p.group_id)),
-        button('Excluir', () => deletePurchaseGroup(p.group_id))
+        button('Excluir', () => deletePurchaseGroup(p.group_id), 'text-btn danger-text')
       );
-      row.append(el('div', '▰', 'icon'), d, el('strong', money(p.amount_cents)), acts);
+      row.append(categoryBadge(p.category || 'Compras', 'expense'), d, el('strong', money(p.amount_cents)), acts);
       list.append(row);
     }
     itemsBox.append(list);
@@ -188,11 +207,11 @@ function renderInvoiceDetail(month) {
     for (const e of det.payments) {
       const row = el('div', undefined, 'item');
       const d = el('div', undefined, 'detail');
-      d.append(el('b', e.description), el('small', `Pago em ${dateText(e.date)} · saiu de ${accountName(e.account_id)}`));
+      d.append(el('b', 'Pagamento de ' + money(e.amount_cents)), el('small', `Pago em ${dateText(e.date)} · saiu de ${accountName(e.account_id)}`));
       const acts = el('div', undefined, 'item-actions');
       acts.append(
         button('Editar', () => edit('entry', e.id)),
-        button('Estornar', () => remove('entries', e.id))
+        button('Desfazer pagamento', () => remove('entries', e.id), 'text-btn danger-text')
       );
       row.append(el('div', '✓', 'icon'), d, el('strong', money(e.amount_cents)), acts);
       list.append(row);
@@ -205,7 +224,9 @@ function renderInvoiceDetail(month) {
 }
 
 async function deletePurchaseGroup(groupId) {
-  if (!await askConfirm('Excluir a compra inteira e todas as suas parcelas?')) return;
+  const parts = doc.purchases.filter(x => x.group_id === groupId);
+  const total = parts.reduce((s, x) => s + x.amount_cents, 0);
+  if (!await askConfirm(`Excluir “${parts[0]?.description}” ${money(total)}${parts.length > 1 ? ` e as ${parts.length} parcelas` : ''}?`, { title: 'Excluir compra', confirm: 'Excluir', danger: true })) return;
   try {
     change(() => {
       doc.purchases = doc.purchases.filter(x => x.group_id !== groupId);
@@ -260,7 +281,7 @@ function renderCardPurchasesTable() {
       const desc = el('td');
       desc.append(el('b', g.description), el('small', `${dateText(g.date)} · ${g.category}`));
       const cardCol = el('td', c ? c.name : '—');
-      cardCol.append(el('small', 'Compra de ' + personName(doc, g.person_id)));
+      if (doc.people.length > 1) cardCol.append(el('small', 'Para ' + (g.split_people?.length > 1 ? g.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, g.person_id))));
       const period = g.first_month === g.last_month
         ? monthText(g.first_month)
         : `${monthText(g.first_month)} → ${monthText(g.last_month)}`;
@@ -270,7 +291,7 @@ function renderCardPurchasesTable() {
       const action = el('td');
       action.append(
         button('Editar', () => edit('purchase', g.group_id)),
-        button('Excluir', () => deletePurchaseGroup(g.group_id))
+        button('Excluir', () => deletePurchaseGroup(g.group_id), 'text-btn danger-text')
       );
       tr.append(desc, cardCol, el('td', parcelInfo), el('td', period), el('td', money(g.total_cents)), action);
       rows.append(tr);
@@ -304,11 +325,11 @@ function renderCardPurchasesTable() {
       const desc = el('td');
       desc.append(el('b', p.description), el('small', `${dateText(p.date)} · ${p.category || 'Compras'}`));
       const cardCol = el('td', c ? c.name : '—');
-      cardCol.append(el('small', 'Compra de ' + personName(doc, p.person_id)));
+      if (doc.people.length > 1) cardCol.append(el('small', 'Para ' + personName(doc, p.person_id)));
       const action = el('td');
       action.append(
         button('Editar', () => edit('purchase', p.group_id)),
-        button('Excluir', () => deletePurchaseGroup(p.group_id))
+        button('Excluir', () => deletePurchaseGroup(p.group_id), 'text-btn danger-text')
       );
       tr.append(desc, cardCol, el('td', `${p.installment}/${p.installments}`), el('td', monthText(p.invoice_month)), el('td', money(p.amount_cents)), action);
       rows.append(tr);

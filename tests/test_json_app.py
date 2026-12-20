@@ -45,7 +45,7 @@ def test_browser_script_has_no_module_dependency():
     assert "from './core.js'" not in js
     assert js.startswith('(()=>{')
     with TestClient(app) as client:
-        assert client.get('/api/version').json()['version']=='1.1.0'
+        assert client.get('/api/version').json()['version']=='2.0.0'
 
 def test_stale_tab_cannot_overwrite(tmp_path):
     target=tmp_path/'shared.json'
@@ -108,3 +108,36 @@ def test_storage_browse_and_open_file(tmp_path):
         sub = tmp_path / 'MONEI'
         assert client.post('/api/ensure-dir', json={'dir': str(sub)}).status_code == 200
         assert sub.is_dir()
+
+def test_dated_backup_on_every_save_and_old_format_kept(tmp_path):
+    target = tmp_path / 'casa.json'
+    v1 = document()
+    with TestClient(app) as client:
+        first = client.post('/api/save', json={'path': str(target), 'document': v1}).json()
+        assert first['backup'] and first['saved_at']
+        v2 = {**document(), 'version': 2, 'categories': [], 'goals': [], 'settlements': []}
+        second = client.post('/api/save', json={'path': str(target), 'document': v2, 'expected_etag': first['etag']})
+        assert second.status_code == 200
+        old = tmp_path / 'casa.formato-antigo-v1.json'
+        assert json.loads(old.read_text(encoding='utf-8')) == v1
+        backups = sorted((tmp_path / 'MONEI-backups').glob('casa-*.json'))
+        assert len(backups) >= 1
+        assert json.loads(backups[-1].read_text(encoding='utf-8'))['version'] == 2
+        # Um novo salvamento v2 não sobrescreve a cópia do formato antigo.
+        third = client.post('/api/save', json={'path': str(target), 'document': {**v2, 'updated_at': 'x'}, 'expected_etag': second.json()['etag']})
+        assert third.status_code == 200
+        assert json.loads(old.read_text(encoding='utf-8')) == v1
+
+def test_backup_pruning_keeps_recent_and_daily(tmp_path):
+    import main
+    folder = tmp_path / 'MONEI-backups'
+    folder.mkdir()
+    for i in range(40):
+        (folder / f'casa-2026-12-20_{i:06d}.json').write_text('{}')
+    (folder / 'casa-2020-01-01_000000.json').write_text('{}')
+    (folder / 'outro-2026-12-20_000000.json').write_text('{}')
+    main.prune_backups(folder, 'casa')
+    kept = sorted(p.name for p in folder.glob('casa-*.json'))
+    assert len(kept) == 30
+    assert 'casa-2020-01-01_000000.json' not in kept
+    assert (folder / 'outro-2026-12-20_000000.json').exists()

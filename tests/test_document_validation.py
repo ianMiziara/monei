@@ -38,3 +38,26 @@ def test_global_limit_and_opening_date():
     with pytest.raises(ValueError):validate(d)
     d=fixture();d['accounts'][0]['balance_date']='2026-02-30'
     with pytest.raises(ValueError):validate(d)
+
+def test_full_scenario_document_from_js_core():
+    """O documento do cenário completo (gerado por tests/test_scenario.mjs) também passa na validação do servidor."""
+    import json
+    from pathlib import Path
+    generated = Path(__file__).with_name('scenario.generated.json')
+    if not generated.exists():
+        pytest.skip('Rode node tests/test_scenario.mjs antes.')
+    doc = json.loads(generated.read_text(encoding='utf-8'))
+    assert doc['version'] == 2
+    validate(doc)
+    bad = json.loads(generated.read_text(encoding='utf-8'))
+    bad['entries'][2]['split_people'] = ['self']
+    with pytest.raises(ValueError):
+        validate(bad)
+    bad = json.loads(generated.read_text(encoding='utf-8'))
+    bad['goals'][0]['contributions'].append({'id': 'x', 'date': '2026-11-02', 'amount_cents': -50000})
+    with pytest.raises(ValueError):
+        validate(bad)
+
+def test_version_1_still_accepted():
+    d = fixture()
+    assert validate(d)['version'] == 1

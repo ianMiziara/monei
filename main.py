@@ -5,12 +5,12 @@ import os
 import re
 import tempfile
 import threading
-from datetime import date
+from datetime import date, datetime
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 ROOT = Path(__file__).resolve().parent
-app = FastAPI(title='MONEI — Finanças da casa', version='1.1.0')
+app = FastAPI(title='MONEI — Finanças da casa', version='2.0.0')
 SAVE_LOCK = threading.Lock()
 MAX_BYTES = 25_000_000
 
@@ -31,7 +31,7 @@ async def local_requests(request: Request, call_next):
 
 @app.get('/api/version')
 def version():
-    return {'app': 'personal-finance-json', 'version': '1.1.0', 'edition': 'restructured'}
+    return {'app': 'personal-finance-json', 'version': '2.0.0', 'edition': 'restructured', 'format_version': 2}
 
 def _candidate_roots():
     home = Path.home()
@@ -152,7 +152,7 @@ def index():
 
 @app.get('/static/{name}')
 def static(name: str):
-    if name not in ('app.js','core.js','style.css','redesign.css'):
+    if name not in ('app.js','core.js','style.css','redesign.css','v2.css'):
         raise HTTPException(404)
     return FileResponse(ROOT / 'static' / name)
 
@@ -167,6 +167,62 @@ def target_path(value):
     if not target.is_absolute() or target.suffix.lower() != '.json' or not target.parent.is_dir():
         raise ValueError('Informe um caminho completo .json em uma pasta existente.')
     return target
+
+BACKUP_DIR = 'MONEI-backups'
+KEEP_RECENT = 30
+KEEP_DAYS = 60
+
+def atomic_write(path, data):
+    descriptor, temporary = tempfile.mkstemp(prefix='.pfa-', suffix='.tmp', dir=path.parent)
+    try:
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+def keep_old_format(target, previous, version):
+    """Guarda, uma única vez, o arquivo no formato antigo antes da primeira gravação no formato novo."""
+    old = target.with_name(f'{target.stem}.formato-antigo-v{version}.json')
+    if not old.exists():
+        atomic_write(old, previous)
+
+def dated_backup(target, encoded):
+    """Cópia datada a cada salvamento em MONEI-backups/. Mantém as 30 mais recentes e uma por dia por 60 dias."""
+    try:
+        folder = target.parent / BACKUP_DIR
+        folder.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime('%Y-%m-%d_%H%M%S')
+        backup = folder / f'{target.stem}-{stamp}.json'
+        atomic_write(backup, encoded.encode('utf-8'))
+        prune_backups(folder, target.stem)
+        return str(backup)
+    except OSError:
+        return None
+
+def prune_backups(folder, stem):
+    pattern = re.compile(re.escape(stem) + r'-(\d{4}-\d{2}-\d{2})_(\d{6})\.json$')
+    items = sorted((p for p in folder.iterdir() if pattern.match(p.name)), key=lambda p: p.name, reverse=True)
+    keep, days = set(items[:KEEP_RECENT]), set()
+    today = date.today()
+    for item in items:
+        day = pattern.match(item.name).group(1)
+        try:
+            age = (today - date.fromisoformat(day)).days
+        except ValueError:
+            continue
+        if day not in days and age <= KEEP_DAYS:
+            days.add(day)
+            keep.add(item)
+    for item in items:
+        if item not in keep:
+            try:
+                item.unlink()
+            except OSError:
+                pass
 
 def fingerprint(target):
     if not target.exists():
@@ -223,7 +279,9 @@ async def save(request: Request):
                     raise HTTPException(409, 'O arquivo foi alterado por outra aba ou programa. Salve uma cópia e abra a versão mais recente antes de continuar.')
                 if target.exists():
                     previous = target.read_bytes()
-                    validate_document(json.loads(previous.decode('utf-8-sig')))
+                    previous_doc = validate_document(json.loads(previous.decode('utf-8-sig')))
+                    if previous_doc.get('version') != document.get('version'):
+                        keep_old_format(target, previous, previous_doc.get('version'))
                     backup = target.with_suffix('.json.bak')
                     backup_fd, backup_temp = tempfile.mkstemp(prefix='.pfa-backup-',suffix='.tmp',dir=target.parent)
                     try:
@@ -236,10 +294,13 @@ async def save(request: Request):
                         if os.path.exists(backup_temp):
                             os.unlink(backup_temp)
                 os.replace(temporary, target)
+                backup_path = dated_backup(target, encoded)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
-        return {'saved': True, 'path': str(target), 'etag': hashlib.sha256(encoded.encode('utf-8')).hexdigest()}
+        return {'saved': True, 'path': str(target), 'etag': hashlib.sha256(encoded.encode('utf-8')).hexdigest(),
+                'saved_at': datetime.now().isoformat(timespec='seconds'), 'backup': backup_path,
+                'backup_dir': str(target.parent / BACKUP_DIR)}
     except (ValueError, KeyError, TypeError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
 

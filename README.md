@@ -1,4 +1,4 @@
-# MONEI 1.1 — finanças da casa
+# MONEI 2.0 — finanças da casa
 
 ## Abrir
 
@@ -11,10 +11,17 @@ Erros de inicialização ficam em inicializacao.log. Não execute de dentro do Z
 
 ## Seus dados
 
-Use Abrir arquivo para importar seu JSON anterior. Escolha Onde salvar para
-ativar gravação automática. A cópia anterior fica no mesmo destino como .json.bak.
-Se o arquivo for alterado por outra aba ou programa, a gravação será bloqueada:
-salve uma cópia separada e abra a versão mais recente antes de continuar.
+A faixa logo abaixo do título diz sempre onde os dados estão: "Salvo no arquivo X às HH:MM"
+(verde) ou "Só neste navegador" (âmbar, com botão para salvar em arquivo).
+Cada salvamento grava também uma cópia datada em `MONEI-backups/`, ao lado do arquivo
+(mantém as 30 mais recentes e uma por dia nos últimos 60 dias), além do `.json.bak`.
+Arquivos do formato antigo (versão 1) são convertidos sozinhos para a versão 2; antes da
+primeira gravação o original fica guardado como `<nome>.formato-antigo-v1.json`.
+Se o arquivo for alterado por outra aba ou programa, a gravação será bloqueada.
+
+## Novidades da versão 2.0
+
+Leia NOVIDADES-2.0.md.
 
 ## Novidades da versão 1.1
 
@@ -36,6 +43,7 @@ Leia MONEI-1.0-REVISAO.md para detalhes, testes e limitações.
 ## Desenvolvimento
 
 runtime\python.exe build_ui.py
+node tests/test_scenario.mjs
 runtime\python.exe -m pytest
 node tests/test_json_core.mjs
 
@@ -61,4 +69,4 @@ Para executar os testes Python:
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Os testes JavaScript requerem Node.js: `node tests/test_json_core.mjs`.
+Os testes JavaScript requerem Node.js: `node tests/test_json_core.mjs` e `node tests/test_scenario.mjs` (cenário completo conferido à mão; rode antes do pytest).
