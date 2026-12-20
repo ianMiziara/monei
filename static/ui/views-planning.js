@@ -162,7 +162,7 @@ function renderGoals() {
       info.done ? 'Meta alcançada!' : `Faltam ${money(info.missing)}`
     ];
     let suggestion = '';
-    if (!info.done && g.deadline) suggestion = info.late ? `O prazo (${dateText(g.deadline)}) já chegou. Faltam ${money(info.missing)}.` : `Para chegar até ${monthLongText(g.deadline.slice(0, 7))}: guarde ${money(info.monthly)} por mês (${info.monthsLeft} ${info.monthsLeft === 1 ? 'mês' : 'meses'}).`;
+    if (!info.done && g.deadline) suggestion = info.late ? `O prazo (${dateText(g.deadline)}) já chegou. Faltam ${money(info.missing)}.` : `Para chegar até ${monthLongText(g.deadline.slice(0, 7))}: guarde ${money(info.monthly)} por mês: ${info.monthsLeft} ${info.monthsLeft === 1 ? 'aporte mensal' : 'aportes mensais'} (${info.monthsLeft === 1 ? monthText(info.firstMonth) : 'de ' + monthText(info.firstMonth) + ' a ' + monthText(info.lastMonth)}).`;
     else if (!info.done) suggestion = 'Sem prazo definido. Edite a meta e escolha uma data para ver quanto guardar por mês.';
     const actions = el('div', undefined, 'actions');
     if (!info.done) actions.append(button('Guardar dinheiro', () => edit('goalmove', null, { goal_id: g.id, direction: 'in', amount_cents: info.monthly || undefined }), 'primary'));

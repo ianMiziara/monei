@@ -186,3 +186,8 @@ textarea{background:var(--surface);border:1px solid var(--line);border-radius:9p
  .header-sep{display:none}
 }
 @media print{.data-banner,.header-actions,.explain,.menu{display:none!important}}
+/* Selo do tipo na lista de Lançamentos */
+.kind-badge{display:inline-block;margin-left:4px;padding:1px 7px;border-radius:999px;font-size:max(11px,.78em);font-weight:600;vertical-align:middle;background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.kind-badge.kind-rule{color:var(--accent)}
+.kind-badge.kind-card{background:var(--amber-soft)}
+tr[data-kind="card"] td:first-child,tr[data-kind="rule"] td:first-child{white-space:nowrap}

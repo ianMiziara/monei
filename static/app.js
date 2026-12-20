@@ -180,6 +180,23 @@ function scheduled(doc,start,end){
  for(const i of invoices(doc,'9999-12-31'))if(i.remaining&&i.date<=end)list.push({...i,date:i.date<start?start:i.date,original_date:i.date<start?i.date:undefined,source:'invoice',source_id:i.card_id,invoice_month:i.month,type:'card_payment',amount_cents:i.remaining,category:'Fatura de cartão'});
  return list.sort((a,b)=>a.date.localeCompare(b.date));
 }
+// ===== Lançamentos: tudo o que acontece no período =====
+// Junta lançamentos avulsos, ocorrências de recorrência ainda não registradas, parcelas de cartão
+// (no mês da fatura, data = vencimento) e parcelas previstas de dívida. Pagamento de fatura aparece,
+// mas não é gasto novo: as compras já contam pelas parcelas (sem contagem dupla).
+function ledger(doc,from,to,ref=today(),repeatTo=to){
+ // repeatTo limita só o que se repete sem fim (recorrências e dívidas); parcelas de cartão e lançamentos vão até `to`.
+ const rows=[];const rTo=repeatTo<to?repeatTo:to;const opt=(src,dst)=>{for(const k of ['note','tags','split_people'])if(src[k]!==undefined)dst[k]=src[k];return dst;};
+ for(const e of doc.entries){if(e.date<from||e.date>to)continue;rows.push({...e,kind:e.type==='card_payment'?'invoice_payment':e.rule_id?'rule':e.debt_id?'debt':'entry',source:'entry',source_id:e.id,done:e.status==='paid'&&e.date<=ref});}
+ const recorded=new Set(doc.entries.filter(e=>e.rule_id).map(e=>e.rule_id+':'+e.scheduled_date));
+ for(const r of doc.rules||[])for(const when of ruleOccurrences(r,from,rTo)){if(recorded.has(r.id+':'+when))continue;rows.push(opt(r,{id:r.id+':'+when,description:r.name,category:r.category,type:r.type,amount_cents:r.amount_cents,account_id:r.account_id,person_id:r.person_id,date:when,status:'planned',done:false,kind:'rule',virtual:true,source:'rule',source_id:r.id,rule_id:r.id,scheduled_date:when}));}
+ for(const p of doc.purchases||[]){const card=(doc.cards||[]).find(c=>c.id===p.card_id);if(!card)continue;const date=dueDate(card,p.invoice_month);if(date<from||date>to)continue;const done=p.date<=ref;rows.push({...p,id:'card:'+p.id,part_id:p.id,type:'expense',category:p.category||'Compras',account_id:p.card_id,date,purchase_date:p.date,status:done?'paid':'planned',done,kind:'card',virtual:true,source:'card',source_id:p.card_id});}
+ if(rTo>=ref)for(const d of doc.debts||[])for(const ev of debtEvents(doc,d,ref,rTo))if(ev.date>=from&&ev.date<=rTo)rows.push({...ev,person_id:d.person_id,status:'planned',done:false,kind:'debt',virtual:true});
+ return rows.sort((a,b)=>b.date.localeCompare(a.date)||String(b.id).localeCompare(String(a.id)));
+}
+// Totais do que está listado. Transferência não entra; pagamento de fatura fica à parte (não é gasto novo).
+function ledgerTotals(rows){const t={count:rows.length,income:0,expense:0,invoicePayments:0,transfers:0};for(const r of rows){if(r.type==='income')t.income+=r.amount_cents;else if(r.type==='expense')t.expense+=r.amount_cents;else if(r.type==='card_payment')t.invoicePayments+=r.amount_cents;else if(r.type==='transfer')t.transfers+=r.amount_cents;}t.result=t.income-t.expense;return t;}
+function ledgerMatches(row,query){query=lower(query).trim();if(!query)return true;if(query.startsWith('#'))return (row.tags||[]).some(t=>lower(t).includes(query.slice(1)));return [row.description,row.category,row.note,...(row.tags||[])].some(v=>lower(v).includes(query));}
 function projection(doc,count=6,start=today()){
  const end=addMonths(start.slice(0,7)+'-01',count);const events=scheduled(doc,start,end);let running=funds(doc,start).cash;const rows=[];
  for(let n=0;n<count;n++){const month=addMonths(start.slice(0,7)+'-01',n).slice(0,7);const items=events.filter(e=>e.date.startsWith(month));let income=0,expense=0;for(const e of items){const effect=cashEffect(doc,e);if(effect>0)income+=effect;else expense-=effect;}const incorporations=doc.accounts.filter(a=>a.kind!=='benefit'&&a.balance_date>start&&a.balance_date.startsWith(month)).reduce((s,a)=>s+a.balance_cents,0);running+=income-expense+incorporations;rows.push({month,income,expense,incorporations,balance:running,items});}return rows;
@@ -198,7 +215,7 @@ function report(doc,month,personId=''){
  return {income,expense,cashExpense,cardPayments,byPerson:Object.entries(byPerson).sort((a,b)=>b[1]-a[1]),result:income-expense,categories:Object.entries(categories).sort((a,b)=>b[1]-a[1]),incomeCategories:Object.entries(incomeCategories).sort((a,b)=>b[1]-a[1]),entries};
 }
 // Comparativo mês a mês terminando em `month`.
-function monthlyComparison(doc,month,count=6,personId=''){const rows=[];for(let i=count-1;i>=0;i--){const m=shiftMonth(month,-i);const r=report(doc,m,personId);rows.push({month:m,income:r.income,expense:r.expense,result:r.result});}for(let i=0;i<rows.length;i++){const prev=rows[i-1];rows[i].incomeChange=prev&&prev.income?(rows[i].income-prev.income)/prev.income*100:null;rows[i].expenseChange=prev&&prev.expense?(rows[i].expense-prev.expense)/prev.expense*100:null;}return rows;}
+function monthlyComparison(doc,month,count=6,personId=''){const rows=[];for(let i=count-1;i>=0;i--){const m=shiftMonth(month,-i);const r=report(doc,m,personId);rows.push({month:m,income:r.income,expense:r.expense,result:r.result});}for(let i=0;i<rows.length;i++){const prev=rows[i-1];rows[i].incomeChange=prev&&prev.income?(rows[i].income-prev.income)/prev.income*100:null;rows[i].expenseChange=prev&&prev.expense?(rows[i].expense-prev.expense)/prev.expense*100:null;rows[i].incomeDiff=prev?rows[i].income-prev.income:null;rows[i].expenseDiff=prev?rows[i].expense-prev.expense:null;}return rows;}
 
 // ===== Orçamento =====
 // Limite disponível = limite do mês + sobra do mês anterior (se "acumular sobra" estiver ligado).
@@ -286,9 +303,10 @@ function goalInfo(goal,ref=today()){
  const saved=(goal.contributions||[]).reduce((s,c)=>s+c.amount_cents,0);
  const missing=Math.max(0,goal.target_cents-saved);
  const pct=Math.min(100,saved/goal.target_cents*100);
- let monthsLeft=null,monthly=null,late=false;
- if(goal.deadline&&missing>0){monthsLeft=monthsBetween(ref.slice(0,7),goal.deadline.slice(0,7))+(goal.deadline>=ref?1:0);if(monthsLeft<=0){late=true;monthly=missing;}else monthly=Math.ceil(missing/monthsLeft);}
- return {saved,missing,pct,monthsLeft,monthly,late,done:missing===0};
+ let monthsLeft=null,monthly=null,late=false,firstMonth=null,lastMonth=null;
+ // Um aporte por mês, do mês atual até o mês ANTERIOR ao prazo (dez/2026 → dez/2027 = 12 aportes). Prazo neste mês = 1 aporte.
+ if(goal.deadline&&missing>0){if(goal.deadline<ref)monthsLeft=0;else monthsLeft=Math.max(1,monthsBetween(ref.slice(0,7),goal.deadline.slice(0,7)));if(monthsLeft<=0){late=true;monthly=missing;}else{monthly=Math.ceil(missing/monthsLeft);firstMonth=ref.slice(0,7);lastMonth=shiftMonth(firstMonth,monthsLeft-1);}}
+ return {saved,missing,pct,monthsLeft,monthly,late,firstMonth,lastMonth,done:missing===0};
 }
 function goalsReserved(doc){return (doc.goals||[]).reduce((s,g)=>s+goalInfo(g).saved,0);}
 
@@ -335,6 +353,18 @@ function importKey(accountId,row){return row.fitid?accountId+':ofx:'+row.fitid:a
 function findDuplicate(doc,accountId,row){const key=importKey(accountId,row);const type=row.amount_cents>0?'income':'expense';const amount=Math.abs(row.amount_cents);return doc.entries.find(e=>e.import_id===key)||doc.entries.find(e=>e.account_id===accountId&&e.amount_cents===amount&&e.type===type&&Math.abs((new Date(e.date)-new Date(row.date))/86400000)<=2)||null;}
 const KEYWORDS=[[/uber|99 ?pop|99app|taxi|onibus|metro|combust|posto|shell|ipiranga|estaciona|pedagio/,'Transporte'],[/ifood|rappi|restaurante|lanchonete|padaria|pizza|burger|bar /,'Alimentação'],[/mercado|supermerc|atacad|assai|carrefour|hortifruti|acougue/,'Mercado'],[/farmacia|drogaria|droga|raia|pacheco|hospital|clinica|medic|laborat/,'Saúde'],[/netflix|spotify|prime video|disney|hbo|youtube|apple\.com|google|assinatura/,'Assinaturas'],[/aluguel|condominio|luz|energia|enel|light|cemig|agua|sabesp|gas|internet|vivo|claro|tim |oi /,'Moradia'],[/escola|faculdade|curso|livraria|udemy/,'Educação'],[/cinema|show|ingresso|steam|playstation|xbox/,'Lazer'],[/hotel|airbnb|passagem|latam|gol |azul /,'Viagem'],[/amazon|mercado livre|shopee|magalu|americanas|loja/,'Compras']];
 const INCOME_KEYWORDS=[[/salario|folha|pagto sal|provento/,'Salário'],[/vale|alelo|sodexo|ticket|vr |va /,'Vale-refeição'],[/reembolso|estorno|devolu/,'Reembolso']];
+// Prévia da importação: para cada linha, tipo, categoria sugerida e se é duplicado
+// (já existe no MONEI ou repete uma linha anterior do mesmo arquivo). Duplicados e linhas antes do saldo inicial vêm desmarcados.
+function importPlan(doc,accountId,rows){
+ const account=doc.accounts.find(a=>a.id===accountId);if(!account)throw Error('Escolha a conta do extrato.');
+ const seen=new Map();
+ return rows.map((row,index)=>{const type=row.amount_cents>0?'income':'expense';const key=importKey(accountId,row);const existing=findDuplicate(doc,accountId,row);const repeated=seen.has(key)?rows[seen.get(key)]:null;if(!seen.has(key))seen.set(key,index);const before=row.date<account.balance_date;
+  return {row,index,type,key,category:suggestCategory(doc,row.description,type),duplicate:existing||null,repeatedInFile:repeated,before,checked:!existing&&!repeated&&!before};});
+}
+// Lançamentos criados a partir das linhas marcadas da prévia.
+function importEntries(account,items,ref=today(),newId=()=>crypto.randomUUID()){
+ return items.map(it=>({id:newId(),account_id:account.id,person_id:account.person_id,description:it.row.description,amount_cents:Math.abs(it.row.amount_cents),type:it.type,category:it.category,date:it.row.date,status:it.row.date>ref?'planned':'paid',destination_id:null,import_id:it.key}));
+}
 function suggestCategory(doc,description,type){
  const key=lower(description);const names=new Set(categoriesOf(doc,type).map(c=>c.name));
  const exact=suggestionCatalog(doc).find(s=>lower(s.description)===key&&s.type===type&&names.has(s.category));if(exact)return exact.category;
@@ -1945,6 +1975,8 @@ function render() {
   if (prevR.expense > 0) {
     const pct = (r.expense - prevR.expense) / prevR.expense * 100;
     diffText = Math.round(pct) === 0 ? 'igual ao mês anterior' : `${percentText(pct)} vs ${monthText(prevMonth)}`;
+  } else if (r.expense > 0) {
+    diffText = `${signedMoney(r.expense)} vs ${monthText(prevMonth)} (zerado)`;
   }
 
   renderOutlook();
@@ -2048,6 +2080,21 @@ function entrySign(e) {
   return e.type === 'income' ? 1 : e.type === 'transfer' ? 0 : -1;
 }
 
+// Período: um mês, ou "Todos os meses" = todo o histórico, todas as parcelas de cartão, e recorrências/dívidas previstas até o fim do mês+2.
+function entriesRange(monthVal) {
+  if (monthVal) return [monthVal + '-01', monthDate(monthVal, 31), monthDate(monthVal, 31)];
+  return ['1900-01-01', '9999-12-31', monthDate(shiftMonth(today().slice(0, 7), 2), 31)];
+}
+
+function openInvoice(cardId, month) {
+  selectedCardId = cardId;
+  $('#card-month').value = month;
+  view('cards');
+  renderCards();
+}
+
+const KIND_LABEL = { rule: '↻ Recorrente', card: '💳 Cartão', debt: 'Dívida', invoice_payment: 'Pagamento de fatura' };
+
 function renderEntries() {
   const catFilter = $('#category-filter');
   const selectedCat = catFilter.value;
@@ -2062,15 +2109,24 @@ function renderEntries() {
 
   const accFilter = $('#entries-account-filter');
   const selectedAcc = accFilter.value;
-  accFilter.replaceChildren(new Option('Todas as contas', ''));
-  for (const a of doc.accounts) accFilter.append(new Option(a.name + (doc.people.length > 1 ? ` (${a.owner})` : ''), a.id));
+  accFilter.replaceChildren(new Option('Todas as contas e cartões', ''));
+  const accGroup = document.createElement('optgroup');
+  accGroup.label = 'Contas';
+  for (const a of doc.accounts) accGroup.append(new Option(a.name + (doc.people.length > 1 ? ` (${a.owner})` : ''), a.id));
+  accFilter.append(accGroup);
+  if (doc.cards.length) {
+    const cardGroup = document.createElement('optgroup');
+    cardGroup.label = 'Cartões';
+    for (const c of doc.cards) cardGroup.append(new Option('💳 ' + c.name, c.id));
+    accFilter.append(cardGroup);
+  }
   accFilter.value = selectedAcc;
 
   const monthVal = $('#entries-month').value;
   const typeVal = $('#entries-type-filter').value;
   const statusVal = $('#status-filter').value;
   const personVal = $('#person-filter').value;
-  const query = $('#search').value.trim().toLocaleLowerCase('pt-BR');
+  const query = $('#search').value.trim();
   const [catType, catName] = selectedCat ? [selectedCat.slice(0, selectedCat.indexOf(':')), selectedCat.slice(selectedCat.indexOf(':') + 1)] : ['', ''];
 
   const currentM = today().slice(0, 7);
@@ -2080,37 +2136,32 @@ function renderEntries() {
     btn.classList.toggle('selected', (mode === 'all' && !monthVal) || (mode === 'current' && monthVal === currentM) || (mode === 'prev' && monthVal === prevM));
   });
 
-  const matchesQuery = e => {
-    if (!query) return true;
-    if (query.startsWith('#')) return (e.tags || []).some(t => t.toLocaleLowerCase('pt-BR').includes(query.slice(1)));
-    return [e.description, e.category, e.note, ...(e.tags || [])].some(v => (v || '').toLocaleLowerCase('pt-BR').includes(query));
-  };
-  const entries = doc.entries.filter(e =>
+  // Tudo do período: avulsos, recorrências, parcelas de cartão e previstos. Os filtros valem para todos.
+  const [from, to, repeatTo] = entriesRange(monthVal);
+  const entries = ledger(doc, from, to, today(), repeatTo).filter(e =>
     (!personVal || e.person_id === personVal || e.split_people?.includes(personVal)) &&
-    (!monthVal || e.date.startsWith(monthVal)) &&
-    (!selectedCat || (e.type === catType && e.category === catName)) &&
-    (!selectedAcc || e.account_id === selectedAcc || e.destination_id === selectedAcc) &&
+    (!selectedCat || (e.type === catType && (e.category || '') === catName)) &&
+    (!selectedAcc || e.account_id === selectedAcc || e.destination_id === selectedAcc || e.card_id === selectedAcc) &&
     (!typeVal || e.type === typeVal) &&
-    (!statusVal || e.status === statusVal) &&
-    matchesQuery(e)
-  ).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    (!statusVal || (statusVal === 'paid' ? e.done : !e.done)) &&
+    ledgerMatches(e, query)
+  );
 
-  // Totais: "já aconteceu" separado de "incluindo previstos". Transferências não entram (só mudam o dinheiro de lugar).
-  const sum = (list, types) => list.filter(e => types.includes(e.type)).reduce((s, e) => s + e.amount_cents, 0);
-  const done = entries.filter(e => e.status === 'paid' && e.date <= today());
+  // Totais do que está listado: "já aconteceu" separado de "incluindo previstos".
+  const done = entries.filter(e => e.done);
   const totals = [
-    ['Já aconteceu', done, 'Só o que já saiu ou entrou na conta'],
-    ['Incluindo previstos', entries, 'Já aconteceu + o que ainda vai acontecer']
+    ['Já aconteceu', done, 'O que já entrou ou saiu (compra no cartão conta no mês da fatura)'],
+    ['Incluindo previstos', entries, 'Já aconteceu + recorrências, parcelas e previstos']
   ];
   const summaryEl = $('#entries-summary');
   summaryEl.replaceChildren();
   for (const [label, list, note] of totals) {
-    const income = sum(list, ['income']), out = sum(list, ['expense', 'card_payment']);
+    const t = ledgerTotals(list);
     const row = el('div', undefined, 'summary-row');
     const head = el('div', undefined, 'summary-head');
-    head.append(el('b', label), el('small', `${list.length} lançamento(s) · ${note}`));
+    head.append(el('b', label), el('small', `${t.count} item(ns) · ${note}`));
     const values = el('div', undefined, 'summary-values');
-    for (const [name, value] of [['Entradas', income], ['Saídas (inclui faturas pagas)', -out], ['Saldo', income - out]]) {
+    for (const [name, value] of [['Entradas', t.income], ['Saídas (gastos + parcelas de cartão)', -t.expense], ['Saldo', t.result]]) {
       const cell = el('div');
       cell.append(el('small', name), el('strong', signedMoney(value), value > 0 ? 'amount-pos' : value < 0 ? 'amount-neg' : 'amount-neutral'));
       values.append(cell);
@@ -2118,7 +2169,10 @@ function renderEntries() {
     row.append(head, values);
     summaryEl.append(row);
   }
-  summaryEl.append(el('p', (monthVal ? 'Período: ' + monthLongText(monthVal) : 'Todos os meses') + '. Transferências entre suas contas não entram nos totais.', 'note'));
+  const allTotals = ledgerTotals(entries);
+  const notes = [(monthVal ? 'Período: ' + monthLongText(monthVal) : 'Todos os meses (contas que se repetem previstas até ' + monthText(repeatTo.slice(0, 7)) + ')') + '.', 'Transferências entre suas contas não entram nos totais.'];
+  if (allTotals.invoicePayments) notes.push(`Faturas pagas neste período: ${money(allTotals.invoicePayments)} (conta pela data do pagamento). Não somam em Saídas porque as compras já contam pelas parcelas.`);
+  summaryEl.append(el('p', notes.join(' '), 'note'));
 
   $('#entries-clear-filters').hidden = !(monthVal || selectedCat || selectedAcc || typeVal || statusVal || personVal || query);
 
@@ -2129,37 +2183,49 @@ function renderEntries() {
 
   for (const e of entries.slice(entriesPage * 50, (entriesPage + 1) * 50)) {
     const tr = el('tr');
+    tr.dataset.kind = e.kind;
     const description = el('td');
     const title = el('b');
     if (e.type === 'income' || e.type === 'expense') title.append(categoryBadge(e.category, e.type), document.createTextNode(' '));
     title.append(document.createTextNode(e.type === 'card_payment' ? `Pagamento da fatura ${doc.cards.find(c => c.id === e.card_id)?.name || ''} (${monthText(e.invoice_month)})` : e.description));
-    if (e.rule_id) title.append(el('span', ' ↻', 'repeat-mark'));
+    if (KIND_LABEL[e.kind]) title.append(document.createTextNode(' '), el('span', KIND_LABEL[e.kind] + (e.kind === 'card' && e.installments > 1 ? ` ${e.installment}/${e.installments}` : ''), 'kind-badge kind-' + e.kind));
     const meta = [
-      e.type === 'transfer' ? 'Transferência entre contas' : e.type === 'card_payment' ? 'Não é gasto novo: as compras já foram contadas' : (e.category || 'Outros'),
+      e.type === 'transfer' ? 'Transferência entre contas' : e.type === 'card_payment' ? 'Não é gasto novo: as compras já contam pelas parcelas' : (e.category || 'Outros'),
+      e.kind === 'card' ? `compra em ${dateText(e.purchase_date)} · fatura de ${monthText(e.invoice_month)}` : '',
       doc.people.length > 1 && e.type !== 'transfer' ? (e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id)) : '',
-      e.debt_id ? 'pagamento de dívida' : '',
+      e.debt_id && e.kind !== 'debt' ? 'pagamento de dívida' : '',
       tagsText(e.tags)
     ].filter(Boolean).join(' · ');
     description.append(title, el('small', meta));
     if (e.note) description.append(el('small', '“' + e.note + '”', 'entry-note'));
 
-    const account = el('td', accountName(e.account_id));
+    const account = el('td', e.kind === 'debt' ? '—' : e.kind === 'card' ? '💳 ' + accountName(e.card_id) : accountName(e.account_id));
     if (e.type === 'transfer') account.append(el('small', '→ ' + accountName(e.destination_id)));
 
     const sign = entrySign(e);
     const valCell = el('td', sign === 0 ? '⇄ ' + money(e.amount_cents) : signedMoney(sign * e.amount_cents));
-    valCell.className = sign > 0 ? 'amount-pos' : sign === 0 ? 'amount-neutral' : 'amount-neg';
+    valCell.className = e.type === 'card_payment' || sign === 0 ? 'amount-neutral' : sign > 0 ? 'amount-pos' : 'amount-neg';
 
     const status = el('td');
-    status.append(el('span', e.status === 'paid' ? 'Já aconteceu' : 'Previsto', 'pill' + (e.status === 'paid' ? ' done' : ' planned')));
+    const late = !e.done && e.date < today();
+    status.append(el('span', e.done ? (e.kind === 'card' ? 'Compra feita' : 'Já aconteceu') : late ? 'Previsto · atrasado' : 'Previsto', 'pill' + (e.done ? ' done' : ' planned')));
 
     const actions = el('td');
-    if (e.status === 'planned') actions.append(button('Confirmar', () => settle({ ...e, source: 'entry', source_id: e.id }), 'text-btn strong'));
-    if (e.type !== 'card_payment' && !e.debt_id) actions.append(button('Duplicar', () => edit('entry', null, { ...e, id: null, rule_id: undefined, scheduled_date: undefined, date: today(), status: 'paid' })));
-    actions.append(
-      button('Editar', () => e.rule_id ? editOccurrence(e) : edit('entry', e.id)),
-      button('Excluir', () => e.rule_id ? removeOccurrence(e) : remove('entries', e.id), 'text-btn danger-text')
-    );
+    if (e.kind === 'card') {
+      // Parcela de cartão não se edita aqui (quebraria a fatura): leva para a fatura correspondente.
+      actions.append(button('Ver fatura', () => openInvoice(e.card_id, e.invoice_month), 'text-btn strong'));
+    } else if (e.virtual) {
+      actions.append(button('Confirmar', () => settle(e), 'text-btn strong'));
+      if (e.kind === 'rule') actions.append(button('Editar', () => editOccurrence(e)), button('Excluir', () => removeOccurrence(e), 'text-btn danger-text'));
+      if (e.kind === 'debt') actions.append(button('Ver dívida', () => { view('debts'); render(); }));
+    } else {
+      if (e.status === 'planned') actions.append(button('Confirmar', () => settle({ ...e, source: 'entry', source_id: e.id }), 'text-btn strong'));
+      if (e.type !== 'card_payment' && !e.debt_id) actions.append(button('Duplicar', () => edit('entry', null, { ...e, id: null, rule_id: undefined, scheduled_date: undefined, date: today(), status: 'paid' })));
+      actions.append(
+        button('Editar', () => e.rule_id ? editOccurrence(e) : edit('entry', e.id)),
+        button('Excluir', () => e.rule_id ? removeOccurrence(e) : remove('entries', e.id), 'text-btn danger-text')
+      );
+    }
     tr.append(el('td', dateText(e.date)), description, account, valCell, status, actions);
     root.append(tr);
   }
@@ -2170,7 +2236,7 @@ function renderEntries() {
   const next = button('Próxima →', () => { entriesPage++; renderEntries(); }, 'quiet');
   previous.disabled = entriesPage === 0;
   next.disabled = entriesPage >= pageCount - 1;
-  pager.append(previous, el('span', entries.length + ' lançamento(s) · página ' + (entriesPage + 1) + ' de ' + pageCount), next);
+  pager.append(previous, el('span', entries.length + ' item(ns) · página ' + (entriesPage + 1) + ' de ' + pageCount), next);
   pager.hidden = entries.length <= 50;
 
   $('#entry-empty').replaceChildren();
@@ -2680,7 +2746,7 @@ function renderGoals() {
       info.done ? 'Meta alcançada!' : `Faltam ${money(info.missing)}`
     ];
     let suggestion = '';
-    if (!info.done && g.deadline) suggestion = info.late ? `O prazo (${dateText(g.deadline)}) já chegou. Faltam ${money(info.missing)}.` : `Para chegar até ${monthLongText(g.deadline.slice(0, 7))}: guarde ${money(info.monthly)} por mês (${info.monthsLeft} ${info.monthsLeft === 1 ? 'mês' : 'meses'}).`;
+    if (!info.done && g.deadline) suggestion = info.late ? `O prazo (${dateText(g.deadline)}) já chegou. Faltam ${money(info.missing)}.` : `Para chegar até ${monthLongText(g.deadline.slice(0, 7))}: guarde ${money(info.monthly)} por mês: ${info.monthsLeft} ${info.monthsLeft === 1 ? 'aporte mensal' : 'aportes mensais'} (${info.monthsLeft === 1 ? monthText(info.firstMonth) : 'de ' + monthText(info.firstMonth) + ' a ' + monthText(info.lastMonth)}).`;
     else if (!info.done) suggestion = 'Sem prazo definido. Edite a meta e escolha uma data para ver quanto guardar por mês.';
     const actions = el('div', undefined, 'actions');
     if (!info.done) actions.append(button('Guardar dinheiro', () => edit('goalmove', null, { goal_id: g.id, direction: 'in', amount_cents: info.monthly || undefined }), 'primary'));
@@ -2711,7 +2777,7 @@ function renderReport() {
   const end = addDays(shiftMonth(month, 1) + '-01', -1);
   $('#print-period').textContent = monthLongText(month) + ' · gerado em ' + dateText(today());
 
-  const compare = (now, before) => before > 0 ? percentText((now - before) / before * 100) + ' vs mês anterior' : '';
+  const compare = (now, before) => before > 0 ? percentText((now - before) / before * 100) + ' vs mês anterior' : now > 0 ? signedMoney(now - before) + ' vs mês anterior (que estava zerado)' : '';
   const accounts = person ? doc.accounts.filter(a => a.person_id === person) : doc.accounts;
   const endTotal = accounts.reduce((s, a) => s + balance(doc, a, end), 0);
   const endFree = accounts.filter(a => a.kind !== 'benefit').reduce((s, a) => s + balance(doc, a, end), 0);
@@ -2738,8 +2804,12 @@ function renderReport() {
     const max = Math.max(1, ...rows.map(x => Math.max(x.income, x.expense)));
     for (const x of rows) {
       const tr = el('tr', undefined, x.month === month ? 'current' : '');
+      // Com mês anterior zerado não existe porcentagem: mostra a diferença em reais (ex.: +R$ 330).
       const change = x.expenseChange;
-      const changeCell = el('td', change === null ? '—' : percentText(change), change === null ? 'amount-neutral' : change > 0 ? 'amount-neg' : 'amount-pos');
+      const diff = x.expenseDiff;
+      const changeText = change !== null ? percentText(change) : diff ? signedMoney(diff) : '—';
+      const changeTone = change !== null ? change : diff || 0;
+      const changeCell = el('td', changeText, changeTone > 0 ? 'amount-neg' : changeTone < 0 ? 'amount-pos' : 'amount-neutral');
       const bars = el('td', undefined, 'mini-bars');
       if (!isPrivate()) {
         const inBar = el('span', '', 'mini in');
@@ -2766,7 +2836,7 @@ function renderReport() {
     ['Entradas', signedMoney(r.income)],
     ['Saídas (gastos + parcelas)', signedMoney(-r.expense)],
     ['Resultado', signedMoney(r.result)],
-    ['Faturas pagas no mês (já contadas nas compras)', money(r.cardPayments)],
+    ['Faturas pagas no mês (pela data do pagamento; as compras já contam nas parcelas)', money(r.cardPayments)],
     ['Maior categoria', r.categories[0]?.[0] || '—'],
     ['Maior gasto', biggest ? `${entryTitle(biggest)} · ${money(biggest.amount_cents)}` : '—'],
     ['Lançamentos no mês', String(r.entries.length)]
@@ -3083,27 +3153,27 @@ function showStatement(accountId) {
   for (const h of ['', 'Data', 'Descrição', 'Valor', 'Categoria', 'Situação']) head.append(el('th', h));
   table.append(head);
   const controls = [];
-  for (const row of statementRows) {
-    const type = row.amount_cents > 0 ? 'income' : 'expense';
-    const duplicate = findDuplicate(doc, account.id, row);
-    const before = row.date < account.balance_date;
-    const tr = el('tr', undefined, duplicate ? 'is-duplicate' : before ? 'is-disabled' : '');
+  for (const item of importPlan(doc, account.id, statementRows)) {
+    const { row, type, duplicate, repeatedInFile, before } = item;
+    const tr = el('tr', undefined, duplicate || repeatedInFile ? 'is-duplicate' : before ? 'is-disabled' : '');
     const check = el('input');
     check.type = 'checkbox';
-    check.checked = !duplicate && !before;
+    check.checked = item.checked;
     check.disabled = before;
     check.setAttribute('aria-label', 'Importar ' + row.description);
     const cat = el('select');
     for (const [v, t] of categoryOptions(type)) cat.append(new Option(t, v));
-    cat.value = suggestCategory(doc, row.description, type);
-    const status = before ? `Antes do saldo inicial (${dateText(account.balance_date)}) — já está no saldo` : duplicate ? `Possível duplicado: “${duplicate.description}” em ${dateText(duplicate.date)}` : 'Novo';
+    cat.value = item.category;
+    const status = before ? `Antes do saldo inicial (${dateText(account.balance_date)}) — já está no saldo`
+      : duplicate ? `Possível duplicado: “${duplicate.description}” em ${dateText(duplicate.date)} já está no MONEI`
+      : repeatedInFile ? 'Repetido no próprio arquivo (marque se forem mesmo dois gastos)' : 'Novo';
     const checkCell = el('td');
     checkCell.append(check);
     const catCell = el('td');
     catCell.append(cat);
-    tr.append(checkCell, el('td', dateText(row.date)), el('td', row.description), el('td', signedMoney(row.amount_cents), type === 'income' ? 'amount-pos' : 'amount-neg'), catCell, el('td', status, duplicate || before ? 'warn-text' : 'note-inline'));
+    tr.append(checkCell, el('td', dateText(row.date)), el('td', row.description), el('td', signedMoney(row.amount_cents), type === 'income' ? 'amount-pos' : 'amount-neg'), catCell, el('td', status, duplicate || repeatedInFile || before ? 'warn-text' : 'note-inline'));
     table.append(tr);
-    controls.push({ row, check, cat, type });
+    controls.push({ item, check, cat });
   }
   wrap.append(table);
   body.append(wrap);
@@ -3126,21 +3196,7 @@ function importStatement(account, controls) {
   const chosen = controls.filter(c => c.check.checked);
   try {
     change(() => {
-      for (const { row, cat, type } of chosen) {
-        doc.entries.push({
-          id: crypto.randomUUID(),
-          account_id: account.id,
-          person_id: account.person_id,
-          description: row.description,
-          amount_cents: Math.abs(row.amount_cents),
-          type,
-          category: cat.value,
-          date: row.date,
-          status: row.date > today() ? 'planned' : 'paid',
-          destination_id: null,
-          import_id: importKey(account.id, row)
-        });
-      }
+      doc.entries.push(...importEntries(account, chosen.map(c => ({ ...c.item, category: c.cat.value }))));
     });
     $('#statement').close();
     notify(`${chosen.length} lançamento(s) importado(s) para ${account.name}. Use “Desfazer” se algo saiu errado.`);

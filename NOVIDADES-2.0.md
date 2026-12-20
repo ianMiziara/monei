@@ -35,3 +35,11 @@ Versão 2. Arquivos da versão 1 são convertidos automaticamente sem alterar va
 ## Testes
 - `node tests/test_scenario.mjs` — cenário completo conferido à mão (conta, salário, gasto, transferência, VR, cartão parcelado, pagamento parcial de fatura, orçamento, conta fixa, dívida, divisão, meta, importação, migração).
 - `node tests/test_json_core.mjs` e `python -m pytest`.
+
+## Correções da revisão (antes do merge)
+
+- **Lançamentos mostra tudo do período**: lançamentos avulsos, ocorrências de recorrência, parcelas de cartão (no mês da fatura) e previstos (inclusive parcelas de dívida), cada um com selo do tipo. Totais, busca (descrição, observação, #etiqueta) e filtros (período, categoria, conta/cartão, pessoa, situação) valem para todos. Pagamento de fatura aparece na lista, mas não soma em Saídas (as compras já contam pelas parcelas). Editar uma recorrência pela lista pergunta "só esta / esta e as próximas / todas"; parcela de cartão leva para a fatura, sem edição ali.
+- **Relatórios**: variação contra mês anterior zerado mostra a diferença em reais (ex.: "+R$ 330,00").
+- **Metas**: um aporte por mês, do mês atual até o mês anterior ao prazo (dez/2026 → dez/2027 = 12 aportes de R$ 100). A tela mostra "12 aportes mensais (de dez/26 a nov/27)".
+- **Faturas pagas no mês**: a tela diz que conta pela data do pagamento.
+- **Importação**: linhas repetidas dentro do próprio arquivo também vêm desmarcadas. Teste com um CSV fictício (`tests/fixtures/extrato-ficticio.csv`).

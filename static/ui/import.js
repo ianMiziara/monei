@@ -55,27 +55,27 @@ function showStatement(accountId) {
   for (const h of ['', 'Data', 'Descrição', 'Valor', 'Categoria', 'Situação']) head.append(el('th', h));
   table.append(head);
   const controls = [];
-  for (const row of statementRows) {
-    const type = row.amount_cents > 0 ? 'income' : 'expense';
-    const duplicate = findDuplicate(doc, account.id, row);
-    const before = row.date < account.balance_date;
-    const tr = el('tr', undefined, duplicate ? 'is-duplicate' : before ? 'is-disabled' : '');
+  for (const item of importPlan(doc, account.id, statementRows)) {
+    const { row, type, duplicate, repeatedInFile, before } = item;
+    const tr = el('tr', undefined, duplicate || repeatedInFile ? 'is-duplicate' : before ? 'is-disabled' : '');
     const check = el('input');
     check.type = 'checkbox';
-    check.checked = !duplicate && !before;
+    check.checked = item.checked;
     check.disabled = before;
     check.setAttribute('aria-label', 'Importar ' + row.description);
     const cat = el('select');
     for (const [v, t] of categoryOptions(type)) cat.append(new Option(t, v));
-    cat.value = suggestCategory(doc, row.description, type);
-    const status = before ? `Antes do saldo inicial (${dateText(account.balance_date)}) — já está no saldo` : duplicate ? `Possível duplicado: “${duplicate.description}” em ${dateText(duplicate.date)}` : 'Novo';
+    cat.value = item.category;
+    const status = before ? `Antes do saldo inicial (${dateText(account.balance_date)}) — já está no saldo`
+      : duplicate ? `Possível duplicado: “${duplicate.description}” em ${dateText(duplicate.date)} já está no MONEI`
+      : repeatedInFile ? 'Repetido no próprio arquivo (marque se forem mesmo dois gastos)' : 'Novo';
     const checkCell = el('td');
     checkCell.append(check);
     const catCell = el('td');
     catCell.append(cat);
-    tr.append(checkCell, el('td', dateText(row.date)), el('td', row.description), el('td', signedMoney(row.amount_cents), type === 'income' ? 'amount-pos' : 'amount-neg'), catCell, el('td', status, duplicate || before ? 'warn-text' : 'note-inline'));
+    tr.append(checkCell, el('td', dateText(row.date)), el('td', row.description), el('td', signedMoney(row.amount_cents), type === 'income' ? 'amount-pos' : 'amount-neg'), catCell, el('td', status, duplicate || repeatedInFile || before ? 'warn-text' : 'note-inline'));
     table.append(tr);
-    controls.push({ row, check, cat, type });
+    controls.push({ item, check, cat });
   }
   wrap.append(table);
   body.append(wrap);
@@ -98,21 +98,7 @@ function importStatement(account, controls) {
   const chosen = controls.filter(c => c.check.checked);
   try {
     change(() => {
-      for (const { row, cat, type } of chosen) {
-        doc.entries.push({
-          id: crypto.randomUUID(),
-          account_id: account.id,
-          person_id: account.person_id,
-          description: row.description,
-          amount_cents: Math.abs(row.amount_cents),
-          type,
-          category: cat.value,
-          date: row.date,
-          status: row.date > today() ? 'planned' : 'paid',
-          destination_id: null,
-          import_id: importKey(account.id, row)
-        });
-      }
+      doc.entries.push(...importEntries(account, chosen.map(c => ({ ...c.item, category: c.cat.value }))));
     });
     $('#statement').close();
     notify(`${chosen.length} lançamento(s) importado(s) para ${account.name}. Use “Desfazer” se algo saiu errado.`);

@@ -197,6 +197,8 @@ function render() {
   if (prevR.expense > 0) {
     const pct = (r.expense - prevR.expense) / prevR.expense * 100;
     diffText = Math.round(pct) === 0 ? 'igual ao mês anterior' : `${percentText(pct)} vs ${monthText(prevMonth)}`;
+  } else if (r.expense > 0) {
+    diffText = `${signedMoney(r.expense)} vs ${monthText(prevMonth)} (zerado)`;
   }
 
   renderOutlook();
@@ -300,6 +302,21 @@ function entrySign(e) {
   return e.type === 'income' ? 1 : e.type === 'transfer' ? 0 : -1;
 }
 
+// Período: um mês, ou "Todos os meses" = todo o histórico, todas as parcelas de cartão, e recorrências/dívidas previstas até o fim do mês+2.
+function entriesRange(monthVal) {
+  if (monthVal) return [monthVal + '-01', monthDate(monthVal, 31), monthDate(monthVal, 31)];
+  return ['1900-01-01', '9999-12-31', monthDate(shiftMonth(today().slice(0, 7), 2), 31)];
+}
+
+function openInvoice(cardId, month) {
+  selectedCardId = cardId;
+  $('#card-month').value = month;
+  view('cards');
+  renderCards();
+}
+
+const KIND_LABEL = { rule: '↻ Recorrente', card: '💳 Cartão', debt: 'Dívida', invoice_payment: 'Pagamento de fatura' };
+
 function renderEntries() {
   const catFilter = $('#category-filter');
   const selectedCat = catFilter.value;
@@ -314,15 +331,24 @@ function renderEntries() {
 
   const accFilter = $('#entries-account-filter');
   const selectedAcc = accFilter.value;
-  accFilter.replaceChildren(new Option('Todas as contas', ''));
-  for (const a of doc.accounts) accFilter.append(new Option(a.name + (doc.people.length > 1 ? ` (${a.owner})` : ''), a.id));
+  accFilter.replaceChildren(new Option('Todas as contas e cartões', ''));
+  const accGroup = document.createElement('optgroup');
+  accGroup.label = 'Contas';
+  for (const a of doc.accounts) accGroup.append(new Option(a.name + (doc.people.length > 1 ? ` (${a.owner})` : ''), a.id));
+  accFilter.append(accGroup);
+  if (doc.cards.length) {
+    const cardGroup = document.createElement('optgroup');
+    cardGroup.label = 'Cartões';
+    for (const c of doc.cards) cardGroup.append(new Option('💳 ' + c.name, c.id));
+    accFilter.append(cardGroup);
+  }
   accFilter.value = selectedAcc;
 
   const monthVal = $('#entries-month').value;
   const typeVal = $('#entries-type-filter').value;
   const statusVal = $('#status-filter').value;
   const personVal = $('#person-filter').value;
-  const query = $('#search').value.trim().toLocaleLowerCase('pt-BR');
+  const query = $('#search').value.trim();
   const [catType, catName] = selectedCat ? [selectedCat.slice(0, selectedCat.indexOf(':')), selectedCat.slice(selectedCat.indexOf(':') + 1)] : ['', ''];
 
   const currentM = today().slice(0, 7);
@@ -332,37 +358,32 @@ function renderEntries() {
     btn.classList.toggle('selected', (mode === 'all' && !monthVal) || (mode === 'current' && monthVal === currentM) || (mode === 'prev' && monthVal === prevM));
   });
 
-  const matchesQuery = e => {
-    if (!query) return true;
-    if (query.startsWith('#')) return (e.tags || []).some(t => t.toLocaleLowerCase('pt-BR').includes(query.slice(1)));
-    return [e.description, e.category, e.note, ...(e.tags || [])].some(v => (v || '').toLocaleLowerCase('pt-BR').includes(query));
-  };
-  const entries = doc.entries.filter(e =>
+  // Tudo do período: avulsos, recorrências, parcelas de cartão e previstos. Os filtros valem para todos.
+  const [from, to, repeatTo] = entriesRange(monthVal);
+  const entries = ledger(doc, from, to, today(), repeatTo).filter(e =>
     (!personVal || e.person_id === personVal || e.split_people?.includes(personVal)) &&
-    (!monthVal || e.date.startsWith(monthVal)) &&
-    (!selectedCat || (e.type === catType && e.category === catName)) &&
-    (!selectedAcc || e.account_id === selectedAcc || e.destination_id === selectedAcc) &&
+    (!selectedCat || (e.type === catType && (e.category || '') === catName)) &&
+    (!selectedAcc || e.account_id === selectedAcc || e.destination_id === selectedAcc || e.card_id === selectedAcc) &&
     (!typeVal || e.type === typeVal) &&
-    (!statusVal || e.status === statusVal) &&
-    matchesQuery(e)
-  ).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    (!statusVal || (statusVal === 'paid' ? e.done : !e.done)) &&
+    ledgerMatches(e, query)
+  );
 
-  // Totais: "já aconteceu" separado de "incluindo previstos". Transferências não entram (só mudam o dinheiro de lugar).
-  const sum = (list, types) => list.filter(e => types.includes(e.type)).reduce((s, e) => s + e.amount_cents, 0);
-  const done = entries.filter(e => e.status === 'paid' && e.date <= today());
+  // Totais do que está listado: "já aconteceu" separado de "incluindo previstos".
+  const done = entries.filter(e => e.done);
   const totals = [
-    ['Já aconteceu', done, 'Só o que já saiu ou entrou na conta'],
-    ['Incluindo previstos', entries, 'Já aconteceu + o que ainda vai acontecer']
+    ['Já aconteceu', done, 'O que já entrou ou saiu (compra no cartão conta no mês da fatura)'],
+    ['Incluindo previstos', entries, 'Já aconteceu + recorrências, parcelas e previstos']
   ];
   const summaryEl = $('#entries-summary');
   summaryEl.replaceChildren();
   for (const [label, list, note] of totals) {
-    const income = sum(list, ['income']), out = sum(list, ['expense', 'card_payment']);
+    const t = ledgerTotals(list);
     const row = el('div', undefined, 'summary-row');
     const head = el('div', undefined, 'summary-head');
-    head.append(el('b', label), el('small', `${list.length} lançamento(s) · ${note}`));
+    head.append(el('b', label), el('small', `${t.count} item(ns) · ${note}`));
     const values = el('div', undefined, 'summary-values');
-    for (const [name, value] of [['Entradas', income], ['Saídas (inclui faturas pagas)', -out], ['Saldo', income - out]]) {
+    for (const [name, value] of [['Entradas', t.income], ['Saídas (gastos + parcelas de cartão)', -t.expense], ['Saldo', t.result]]) {
       const cell = el('div');
       cell.append(el('small', name), el('strong', signedMoney(value), value > 0 ? 'amount-pos' : value < 0 ? 'amount-neg' : 'amount-neutral'));
       values.append(cell);
@@ -370,7 +391,10 @@ function renderEntries() {
     row.append(head, values);
     summaryEl.append(row);
   }
-  summaryEl.append(el('p', (monthVal ? 'Período: ' + monthLongText(monthVal) : 'Todos os meses') + '. Transferências entre suas contas não entram nos totais.', 'note'));
+  const allTotals = ledgerTotals(entries);
+  const notes = [(monthVal ? 'Período: ' + monthLongText(monthVal) : 'Todos os meses (contas que se repetem previstas até ' + monthText(repeatTo.slice(0, 7)) + ')') + '.', 'Transferências entre suas contas não entram nos totais.'];
+  if (allTotals.invoicePayments) notes.push(`Faturas pagas neste período: ${money(allTotals.invoicePayments)} (conta pela data do pagamento). Não somam em Saídas porque as compras já contam pelas parcelas.`);
+  summaryEl.append(el('p', notes.join(' '), 'note'));
 
   $('#entries-clear-filters').hidden = !(monthVal || selectedCat || selectedAcc || typeVal || statusVal || personVal || query);
 
@@ -381,37 +405,49 @@ function renderEntries() {
 
   for (const e of entries.slice(entriesPage * 50, (entriesPage + 1) * 50)) {
     const tr = el('tr');
+    tr.dataset.kind = e.kind;
     const description = el('td');
     const title = el('b');
     if (e.type === 'income' || e.type === 'expense') title.append(categoryBadge(e.category, e.type), document.createTextNode(' '));
     title.append(document.createTextNode(e.type === 'card_payment' ? `Pagamento da fatura ${doc.cards.find(c => c.id === e.card_id)?.name || ''} (${monthText(e.invoice_month)})` : e.description));
-    if (e.rule_id) title.append(el('span', ' ↻', 'repeat-mark'));
+    if (KIND_LABEL[e.kind]) title.append(document.createTextNode(' '), el('span', KIND_LABEL[e.kind] + (e.kind === 'card' && e.installments > 1 ? ` ${e.installment}/${e.installments}` : ''), 'kind-badge kind-' + e.kind));
     const meta = [
-      e.type === 'transfer' ? 'Transferência entre contas' : e.type === 'card_payment' ? 'Não é gasto novo: as compras já foram contadas' : (e.category || 'Outros'),
+      e.type === 'transfer' ? 'Transferência entre contas' : e.type === 'card_payment' ? 'Não é gasto novo: as compras já contam pelas parcelas' : (e.category || 'Outros'),
+      e.kind === 'card' ? `compra em ${dateText(e.purchase_date)} · fatura de ${monthText(e.invoice_month)}` : '',
       doc.people.length > 1 && e.type !== 'transfer' ? (e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id)) : '',
-      e.debt_id ? 'pagamento de dívida' : '',
+      e.debt_id && e.kind !== 'debt' ? 'pagamento de dívida' : '',
       tagsText(e.tags)
     ].filter(Boolean).join(' · ');
     description.append(title, el('small', meta));
     if (e.note) description.append(el('small', '“' + e.note + '”', 'entry-note'));
 
-    const account = el('td', accountName(e.account_id));
+    const account = el('td', e.kind === 'debt' ? '—' : e.kind === 'card' ? '💳 ' + accountName(e.card_id) : accountName(e.account_id));
     if (e.type === 'transfer') account.append(el('small', '→ ' + accountName(e.destination_id)));
 
     const sign = entrySign(e);
     const valCell = el('td', sign === 0 ? '⇄ ' + money(e.amount_cents) : signedMoney(sign * e.amount_cents));
-    valCell.className = sign > 0 ? 'amount-pos' : sign === 0 ? 'amount-neutral' : 'amount-neg';
+    valCell.className = e.type === 'card_payment' || sign === 0 ? 'amount-neutral' : sign > 0 ? 'amount-pos' : 'amount-neg';
 
     const status = el('td');
-    status.append(el('span', e.status === 'paid' ? 'Já aconteceu' : 'Previsto', 'pill' + (e.status === 'paid' ? ' done' : ' planned')));
+    const late = !e.done && e.date < today();
+    status.append(el('span', e.done ? (e.kind === 'card' ? 'Compra feita' : 'Já aconteceu') : late ? 'Previsto · atrasado' : 'Previsto', 'pill' + (e.done ? ' done' : ' planned')));
 
     const actions = el('td');
-    if (e.status === 'planned') actions.append(button('Confirmar', () => settle({ ...e, source: 'entry', source_id: e.id }), 'text-btn strong'));
-    if (e.type !== 'card_payment' && !e.debt_id) actions.append(button('Duplicar', () => edit('entry', null, { ...e, id: null, rule_id: undefined, scheduled_date: undefined, date: today(), status: 'paid' })));
-    actions.append(
-      button('Editar', () => e.rule_id ? editOccurrence(e) : edit('entry', e.id)),
-      button('Excluir', () => e.rule_id ? removeOccurrence(e) : remove('entries', e.id), 'text-btn danger-text')
-    );
+    if (e.kind === 'card') {
+      // Parcela de cartão não se edita aqui (quebraria a fatura): leva para a fatura correspondente.
+      actions.append(button('Ver fatura', () => openInvoice(e.card_id, e.invoice_month), 'text-btn strong'));
+    } else if (e.virtual) {
+      actions.append(button('Confirmar', () => settle(e), 'text-btn strong'));
+      if (e.kind === 'rule') actions.append(button('Editar', () => editOccurrence(e)), button('Excluir', () => removeOccurrence(e), 'text-btn danger-text'));
+      if (e.kind === 'debt') actions.append(button('Ver dívida', () => { view('debts'); render(); }));
+    } else {
+      if (e.status === 'planned') actions.append(button('Confirmar', () => settle({ ...e, source: 'entry', source_id: e.id }), 'text-btn strong'));
+      if (e.type !== 'card_payment' && !e.debt_id) actions.append(button('Duplicar', () => edit('entry', null, { ...e, id: null, rule_id: undefined, scheduled_date: undefined, date: today(), status: 'paid' })));
+      actions.append(
+        button('Editar', () => e.rule_id ? editOccurrence(e) : edit('entry', e.id)),
+        button('Excluir', () => e.rule_id ? removeOccurrence(e) : remove('entries', e.id), 'text-btn danger-text')
+      );
+    }
     tr.append(el('td', dateText(e.date)), description, account, valCell, status, actions);
     root.append(tr);
   }
@@ -422,7 +458,7 @@ function renderEntries() {
   const next = button('Próxima →', () => { entriesPage++; renderEntries(); }, 'quiet');
   previous.disabled = entriesPage === 0;
   next.disabled = entriesPage >= pageCount - 1;
-  pager.append(previous, el('span', entries.length + ' lançamento(s) · página ' + (entriesPage + 1) + ' de ' + pageCount), next);
+  pager.append(previous, el('span', entries.length + ' item(ns) · página ' + (entriesPage + 1) + ' de ' + pageCount), next);
   pager.hidden = entries.length <= 50;
 
   $('#entry-empty').replaceChildren();

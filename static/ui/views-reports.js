@@ -16,7 +16,7 @@ function renderReport() {
   const end = addDays(shiftMonth(month, 1) + '-01', -1);
   $('#print-period').textContent = monthLongText(month) + ' · gerado em ' + dateText(today());
 
-  const compare = (now, before) => before > 0 ? percentText((now - before) / before * 100) + ' vs mês anterior' : '';
+  const compare = (now, before) => before > 0 ? percentText((now - before) / before * 100) + ' vs mês anterior' : now > 0 ? signedMoney(now - before) + ' vs mês anterior (que estava zerado)' : '';
   const accounts = person ? doc.accounts.filter(a => a.person_id === person) : doc.accounts;
   const endTotal = accounts.reduce((s, a) => s + balance(doc, a, end), 0);
   const endFree = accounts.filter(a => a.kind !== 'benefit').reduce((s, a) => s + balance(doc, a, end), 0);
@@ -43,8 +43,12 @@ function renderReport() {
     const max = Math.max(1, ...rows.map(x => Math.max(x.income, x.expense)));
     for (const x of rows) {
       const tr = el('tr', undefined, x.month === month ? 'current' : '');
+      // Com mês anterior zerado não existe porcentagem: mostra a diferença em reais (ex.: +R$ 330).
       const change = x.expenseChange;
-      const changeCell = el('td', change === null ? '—' : percentText(change), change === null ? 'amount-neutral' : change > 0 ? 'amount-neg' : 'amount-pos');
+      const diff = x.expenseDiff;
+      const changeText = change !== null ? percentText(change) : diff ? signedMoney(diff) : '—';
+      const changeTone = change !== null ? change : diff || 0;
+      const changeCell = el('td', changeText, changeTone > 0 ? 'amount-neg' : changeTone < 0 ? 'amount-pos' : 'amount-neutral');
       const bars = el('td', undefined, 'mini-bars');
       if (!isPrivate()) {
         const inBar = el('span', '', 'mini in');
@@ -71,7 +75,7 @@ function renderReport() {
     ['Entradas', signedMoney(r.income)],
     ['Saídas (gastos + parcelas)', signedMoney(-r.expense)],
     ['Resultado', signedMoney(r.result)],
-    ['Faturas pagas no mês (já contadas nas compras)', money(r.cardPayments)],
+    ['Faturas pagas no mês (pela data do pagamento; as compras já contam nas parcelas)', money(r.cardPayments)],
     ['Maior categoria', r.categories[0]?.[0] || '—'],
     ['Maior gasto', biggest ? `${entryTitle(biggest)} · ${money(biggest.amount_cents)}` : '—'],
     ['Lançamentos no mês', String(r.entries.length)]

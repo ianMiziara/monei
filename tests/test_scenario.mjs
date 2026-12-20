@@ -164,8 +164,17 @@ test('meta: progresso e aporte mensal sugerido', () => {
   const g = c.goalInfo(scenario().goals[0], CUT);
   assert.equal(g.saved, R(200));
   assert.equal(g.missing, R(1000));
-  assert.equal(g.monthsLeft, 7); // nov a mai
-  assert.equal(g.monthly, 14286); // R$ 142,86
+  assert.equal(g.monthsLeft, 6); // aportes de nov a abr (prazo em maio)
+  assert.equal(g.monthly, 16667); // R$ 1.000 / 6 = R$ 166,67
+  assert.equal(g.firstMonth, '2026-11');
+  assert.equal(g.lastMonth, '2027-04');
+  // Exemplo da revisão: R$ 1.200 de dez/2026 até dez/2027 = 12 aportes de R$ 100 (não 13 de R$ 92,31).
+  const y = c.goalInfo({ id: 'y', name: 'Viagem', target_cents: R(1200), deadline: '2027-12-20', contributions: [] }, '2026-12-20');
+  assert.equal(y.monthsLeft, 12);
+  assert.equal(y.monthly, R(100));
+  // Prazo neste mês: 1 aporte; prazo vencido: atrasada.
+  assert.equal(c.goalInfo({ id: 'z', name: 'Z', target_cents: R(100), deadline: '2026-12-31', contributions: [] }, '2026-12-20').monthsLeft, 1);
+  assert.equal(c.goalInfo({ id: 'z', name: 'Z', target_cents: R(100), deadline: '2026-12-01', contributions: [] }, '2026-12-20').late, true);
   assert.ok(Math.abs(g.pct - 16.67) < 0.01);
 });
 test('recorrência: "só esta" pula; "esta e as próximas" divide a regra sem mexer no passado', () => {
@@ -268,6 +277,126 @@ test('ocultar valores troca o texto por ••••', () => {
   c.setPrivacy(false);
   assert.equal(c.signedMoney(-500), '−\u00a0R$\u00a05,00');
   assert.equal(c.signedMoney(0), 'R$\u00a00,00');
+});
+// ===== Lançamentos: tudo do período (bug da revisão) =====
+function ledgerDoc() {
+  const d = c.blank();
+  d.accounts = [{ id: 'banco', name: 'Banco', kind: 'bank', person_id: 'self', balance_cents: R(1000), balance_date: '2026-11-01' }];
+  d.cards = [{ id: 'roxo', name: 'Roxinho', person_id: 'self', owner: 'Eu', last_four: '', opening_debt_cents: 0, opening_month: '2026-12', closing_day: 25, due_day: 5, limit_cents: R(3000), payment_account_id: 'banco' }];
+  d.purchases.push(...c.purchaseParts({ group_id: 'gel', card_id: 'roxo', person_id: 'self', description: 'Geladeira', category: 'Compras', date: '2026-11-20', amount_cents: R(1200), installments: 4, first_month: c.invoiceMonth(d.cards[0], '2026-11-20'), tags: ['eletro'], note: 'loja do centro' }));
+  d.rules = [{ id: 'stream', name: 'Streaming', type: 'expense', category: 'Assinaturas', account_id: 'banco', person_id: 'self', amount_cents: R(30), start_date: '2026-12-30', note: 'plano família', tags: ['assinatura'] }];
+  const e = p => ({ id: crypto.randomUUID(), person_id: 'self', status: 'paid', destination_id: null, account_id: 'banco', ...p });
+  d.entries.push(
+    e({ type: 'expense', category: 'Mercado', description: 'Mercado', amount_cents: R(80), date: '2026-12-03' }),
+    e({ type: 'card_payment', card_id: 'roxo', invoice_month: '2026-12', category: 'Fatura de cartão', description: 'Fatura Roxinho', amount_cents: R(300), date: '2026-12-05' }),
+    e({ type: 'card_payment', card_id: 'roxo', invoice_month: '2027-01', category: 'Fatura de cartão', description: 'Fatura Roxinho', amount_cents: R(100), date: '2026-12-15' })
+  );
+  // "Esta e as próximas": a partir de janeiro a recorrência passa a R$ 40.
+  c.splitRule(d, 'stream', '2027-01-30', { amount_cents: R(40) }, 'stream2');
+  return c.validate(d);
+}
+const REF = '2026-12-20';
+test('lançamentos de dezembro: recorrência e parcela do cartão aparecem; pagamento de fatura não conta de novo', () => {
+  const rows = c.ledger(ledgerDoc(), '2026-12-01', '2026-12-31', REF);
+  assert.deepEqual(rows.map(r => r.kind).sort(), ['card', 'entry', 'invoice_payment', 'invoice_payment', 'rule']);
+  const rule = rows.find(r => r.kind === 'rule');
+  assert.equal(rule.date, '2026-12-30');
+  assert.equal(rule.done, false);
+  assert.equal(rule.scheduled_date, '2026-12-30'); // permite "só esta / esta e as próximas / todas"
+  const card = rows.find(r => r.kind === 'card');
+  assert.deepEqual([card.date, card.amount_cents, card.installment, card.invoice_month, card.card_id], ['2026-12-05', R(300), 1, '2026-12', 'roxo']);
+  const all = c.ledgerTotals(rows);
+  assert.equal(all.expense, R(410));          // 80 + 300 (parcela) + 30 (recorrência)
+  assert.equal(all.invoicePayments, R(400));  // pela data do pagamento (inclui a de janeiro paga em dezembro), fora das saídas
+  assert.equal(c.ledgerTotals(rows.filter(r => r.done)).expense, R(380));
+});
+test('lançamentos de janeiro: parcela de R$ 300 + recorrência de R$ 40 (antes aparecia vazio)', () => {
+  const rows = c.ledger(ledgerDoc(), '2027-01-01', '2027-01-31', REF);
+  assert.deepEqual(rows.map(r => [r.kind, r.amount_cents]).sort(), [['card', R(300)], ['rule', R(40)]]);
+  assert.equal(c.ledgerTotals(rows).expense, R(340));
+  assert.equal(c.ledgerTotals(rows.filter(r => r.done)).expense, R(300)); // compra feita em novembro
+});
+test('busca por etiqueta, observação e descrição encontra parcela de cartão e recorrência', () => {
+  const rows = c.ledger(ledgerDoc(), '2026-12-01', '2027-03-31', REF);
+  assert.equal(rows.filter(r => c.ledgerMatches(r, '#eletro')).length, 4);       // as 4 parcelas
+  assert.equal(rows.filter(r => c.ledgerMatches(r, 'centro')).length, 4);        // observação da compra
+  assert.equal(rows.filter(r => c.ledgerMatches(r, 'família')).length, 4);       // observação da recorrência (a parte nova herda)
+  assert.equal(rows.filter(r => c.ledgerMatches(r, 'streaming')).length, 4);     // dez, jan, fev, mar
+  assert.ok(rows.filter(r => c.ledgerMatches(r, '#assinatura')).length >= 1);
+  // "Todos os meses": todas as parcelas de cartão, recorrências só até o limite pedido.
+  const allRows = c.ledger(ledgerDoc(), '1900-01-01', '9999-12-31', REF, '2027-02-28');
+  assert.equal(allRows.filter(r => r.kind === 'card').length, 4);
+  assert.deepEqual(allRows.filter(r => r.kind === 'rule').map(r => r.date).sort(), ['2026-12-30', '2027-01-30', '2027-02-28']); // dia 30 vira 28 em fevereiro
+});
+test('lançamentos: ocorrência confirmada não aparece duas vezes', () => {
+  const d = ledgerDoc();
+  d.entries.push({ id: 'conf', person_id: 'self', status: 'paid', destination_id: null, account_id: 'banco', type: 'expense', category: 'Assinaturas', description: 'Streaming', amount_cents: R(30), date: '2026-12-19', rule_id: 'stream', scheduled_date: '2026-12-30' });
+  c.validate(d);
+  const rows = c.ledger(d, '2026-12-01', '2026-12-31', REF).filter(r => r.description === 'Streaming');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, 'rule');
+  assert.equal(rows[0].virtual, undefined);
+});
+test('lançamentos batem com o relatório (sem contagem dupla) e com o cenário conferido', () => {
+  const d = scenario();
+  for (const month of ['2026-10', '2026-11']) {
+    const rows = c.ledger(d, month + '-01', c.monthDate(month, 31), CUT).filter(r => r.done);
+    const t = c.ledgerTotals(rows);
+    const r = c.report(d, month);
+    assert.equal(t.expense, r.expense, month);
+    assert.equal(t.income, r.income, month);
+  }
+  const nov = c.ledgerTotals(c.ledger(d, '2026-11-01', '2026-11-30', CUT));
+  // Novembro incluindo previstos: TV 1/4 300 + aluguel de nov ainda não confirmado 1500 + dívida atrasada 400 (lançada em 30/11)
+  assert.equal(nov.expense, R(300 + 1500 + 400));
+  assert.equal(nov.invoicePayments, R(200));  // pagamento parcial da fatura, fora das saídas
+  // Dezembro previsto: aluguel 1500 + TV 2/4 300 + farmácia 90 + última parte da dívida 200 (1000 − 400 pago − 400 atrasado)
+  const dec = c.ledger(d, '2026-12-01', '2026-12-31', CUT);
+  assert.equal(c.ledgerTotals(dec).expense, R(1500 + 300 + 90 + 200));
+  assert.ok(dec.some(r => r.kind === 'debt'));
+  // Filtro por cartão pega parcelas e pagamento de fatura
+  assert.equal(c.ledger(d, '2026-11-01', '2026-11-30', CUT).filter(r => r.card_id === 'roxo').length, 2);
+});
+
+// ===== Importação real de CSV fictício com duplicados =====
+test('importação de CSV fictício: duplicados ignorados, categoria sugerida e totais conferidos', () => {
+  const d = scenario();
+  const text = fs.readFileSync(new URL('./fixtures/extrato-ficticio.csv', import.meta.url), 'utf8');
+  const rows = c.parseStatement(text, 'extrato-ficticio.csv');
+  assert.equal(rows.length, 9);
+  const plan = c.importPlan(d, 'banco', rows);
+  const byDesc = Object.fromEntries(plan.map(p => [p.row.description + '#' + p.index, p]));
+  assert.equal(byDesc['TARIFA ANTIGA#0'].before, true);                       // antes do saldo inicial
+  assert.equal(byDesc['SUPERMERCADO ABC#1'].duplicate.description, 'Mercado'); // já existe (R$ 300, 1 dia de diferença)
+  assert.equal(byDesc['PADARIA PAO QUENTE#3'].checked, true);
+  assert.equal(byDesc['PADARIA PAO QUENTE#4'].repeatedInFile.description, 'PADARIA PAO QUENTE'); // repetido no arquivo
+  assert.equal(plan.filter(p => p.checked).length, 6);
+  assert.deepEqual(plan.filter(p => p.checked).map(p => [p.row.description, p.category]), [
+    ['SALARIO EMPRESA X', 'Salário'], ['PADARIA PAO QUENTE', 'Alimentação'], ['UBER *TRIP', 'Transporte'],
+    ['DROGARIA SAO PAULO', 'Saúde'], ['NETFLIX.COM', 'Assinaturas'], ['PIX RECEBIDO JOAO', 'Outras entradas']
+  ]);
+  const before = { bank: c.balance(d, d.accounts[0], CUT), nov: c.report(d, '2026-11') };
+  let n = 0;
+  d.entries.push(...c.importEntries(d.accounts[0], plan.filter(p => p.checked), CUT, () => 'imp' + (++n)));
+  c.validate(d);
+  // Conferido à mão: entradas 5.000 + 250 = 5.250; saídas 15,50 + 32,90 + 45,00 + 55,90 = 149,30
+  assert.equal(c.balance(d, d.accounts[0], CUT), before.bank + R(5250) - R(149.30));
+  assert.equal(c.balance(d, d.accounts[0], CUT), R(4100 + 5250 - 149.30));
+  const nov = c.report(d, '2026-11');
+  assert.equal(nov.income, before.nov.income + R(5250));
+  assert.equal(nov.expense, R(300 + 149.30));
+  assert.equal(nov.cardPayments, R(200)); // fatura paga não vira gasto de novo
+  assert.equal(c.report(d, '2026-10').expense, R(2400)); // outubro intacto (duplicado do mercado não entrou)
+  // Importar o mesmo arquivo de novo: nada marcado.
+  const again = c.importPlan(d, 'banco', rows);
+  assert.equal(again.filter(p => p.checked).length, 0);
+  assert.equal(again.filter(p => p.duplicate).length, 8); // todos menos a linha anterior ao saldo
+});
+test('comparativo: mês anterior zerado mostra a diferença em reais', () => {
+  const rows = c.monthlyComparison(scenario(), '2026-10', 2);
+  assert.equal(rows[1].expenseChange, null);       // setembro sem gastos: não há porcentagem
+  assert.equal(rows[1].expenseDiff, R(2400));      // a tela mostra "+R$ 2.400,00"
+  assert.equal(rows[1].incomeDiff, R(5800));
 });
 test('o servidor Python aceita o documento do cenário', () => {
   fs.writeFileSync(new URL('./scenario.generated.json', import.meta.url), JSON.stringify(scenario()));
