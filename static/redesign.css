@@ -26,10 +26,10 @@
 }
 .skip-link:not(:focus){clip-path:inset(100%)}
 
-.budget-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px}.budget-card{padding:20px;background:var(--raised);border:1px solid var(--line);border-radius:14px}.budget-card .panel-heading{align-items:start;flex-wrap:wrap}.budget-card p{margin:12px 0}.budget-card .actions{justify-content:flex-start}.privacy .metric strong,.privacy .outlook-value strong,.privacy .amount,.privacy .report-line b,.privacy .item strong,.privacy .chart-column strong,.privacy .category-top b,.privacy .person-total{filter:blur(8px);user-select:none}.privacy #cash-outlook p{filter:blur(8px)}
+.budget-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px}.budget-card{padding:20px;background:var(--raised);border:1px solid var(--line);border-radius:14px}.budget-card .panel-heading{align-items:start;flex-wrap:wrap}.budget-card p{margin:12px 0}.budget-card .actions{justify-content:flex-start}
 @media(max-width:650px){.panel-heading{flex-wrap:wrap}.panel-heading>.actions{flex-wrap:wrap}.budget-grid{grid-template-columns:1fr}}
 
-.privacy [data-sensitive]{filter:blur(8px);user-select:none}
+
 
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;font-size:12px}.pagination[hidden]{display:none}@media(max-width:650px){.pagination{flex-wrap:wrap}}
 

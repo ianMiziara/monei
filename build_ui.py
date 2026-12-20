@@ -7,9 +7,13 @@ ui_dir = root / 'static/ui'
 modules = [
     'state.js',
     'modals.js',
+    'submit.js',
     'views-main.js',
     'views-cards.js',
     'views-planning.js',
+    'views-reports.js',
+    'onboarding.js',
+    'import.js',
     'init.js',
 ]
 parts = [core]
