@@ -49,22 +49,22 @@ function renderCards() {
     const progressPct = det.total > 0 ? Math.min(100, Math.round((det.paid / det.total) * 100)) : 0;
     const track = el('div', undefined, 'bar-track');
     const fill = el('div', undefined, 'bar-fill');
-    fill.style.width = progressPct + '%';
+    fill.style.width = (isPrivate() ? 0 : progressPct) + '%';
     track.append(fill);
     const usage = cardUsage(doc, c);
     const limitBox = el('div', undefined, 'limit-box');
     if (usage.limit) {
       const lt = el('div', undefined, 'bar-track meter');
       const lf = el('div', undefined, 'bar-fill level-' + usage.level);
-      lf.style.width = Math.min(100, usage.pct) + '%';
+      lf.style.width = (isPrivate() ? 0 : Math.min(100, usage.pct)) + '%';
       lt.append(lf);
       lt.setAttribute('role', 'meter');
       lt.setAttribute('aria-valuemin', '0');
       lt.setAttribute('aria-valuemax', '100');
-      lt.setAttribute('aria-valuenow', String(Math.round(usage.pct)));
+      if (!isPrivate()) lt.setAttribute('aria-valuenow', String(Math.round(usage.pct)));
       lt.setAttribute('aria-label', 'Limite usado');
       limitBox.append(
-        el('small', `Limite usado: ${Math.round(usage.pct)}% · ${money(usage.used)} de ${money(usage.limit)}`, usage.level === 'over' ? 'negative' : ''),
+        el('small', `Limite usado: ${isPrivate() ? '' : Math.round(usage.pct) + '% · '}${money(usage.used)} de ${money(usage.limit)}`, usage.level === 'over' ? 'negative' : ''),
         lt,
         el('small', usage.available >= 0 ? `Disponível: ${money(usage.available)}` : `Acima do limite em ${money(-usage.available)}`, 'note-inline')
       );
@@ -79,7 +79,7 @@ function renderCards() {
       el('p', `Fatura de ${monthText(month)} · Fecha ${dateText(closingDate(c, month))} · Vence ${dateText(dueDate(c, month))}`),
       el('div', money(det.remaining), 'amount'),
       el('p', det.total > 0
-        ? `Total da fatura: ${money(det.total)} · Já pago: ${money(det.paid)} (${progressPct}%)`
+        ? `Total da fatura: ${money(det.total)} · Já pago: ${money(det.paid)} ${isPrivate() ? '' : `(${progressPct}%)`}`
         : 'Nenhuma compra ou saldo nesta fatura.'),
       track,
       limitBox

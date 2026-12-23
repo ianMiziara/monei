@@ -160,6 +160,15 @@ function upcoming(container, events, { limit = 5, emptyTitle = 'Nada previsto po
   if (events.length > limit) container.append(el('p', `+ ${events.length - limit} outro(s) no período.`, 'note'));
 }
 
+// O dia mais apertado do período: o saldo final pode ser bom e ainda assim faltar no meio do caminho.
+function tightestDay(outlook) {
+  const { low } = outlook;
+  const when = low.date === today() ? 'hoje' : dateText(low.date);
+  if (low.balance < 0) return `Dia mais apertado: ${when}, com ${money(low.balance)}. Adie um pagamento ou garanta uma entrada antes dessa data.`;
+  const reserved = goalsReserved(doc);
+  return `Dia mais apertado: ${when}, com ${money(low.balance)}.` + (reserved > low.balance ? ` Isso é menos que os ${money(reserved)} guardados em metas.` : '');
+}
+
 function renderOutlook() {
   const end = addDays(today(), 30);
   const outlook = dayProjection(doc, end);
@@ -168,7 +177,8 @@ function renderOutlook() {
   const detail = el('div');
   detail.append(
     el('span', 'PRÓXIMOS 30 DIAS', 'eyebrow'),
-    el('h2', outlook.balance < 0 ? 'Há compromissos acima do seu dinheiro livre.' : 'Dá para pagar o que está previsto.'),
+    el('h2', outlook.low.balance < 0 ? `Vai faltar dinheiro em ${shortDate(outlook.low.date)}.` : 'Dá para pagar o que está previsto.'),
+    el('p', tightestDay(outlook), 'tightest' + (outlook.low.balance < 0 ? ' negative' : '')),
     el('p', `De hoje até ${dateText(end)}: ${signedMoney(outlook.income)} de entradas e ${signedMoney(-outlook.expense)} de saídas previstas (faturas, contas que se repetem, dívidas e previstos). VR não entra.`)
   );
   const value = el('div', undefined, 'outlook-value');
@@ -238,7 +248,8 @@ function render() {
     ['Dinheiro livre hoje', forecast.opening, false],
     ['Entradas previstas', forecast.income, true],
     ['Saídas previstas', -forecast.expense, true],
-    ['Dinheiro livre em ' + dateText(day), forecast.balance, false]
+    ['Dinheiro livre em ' + dateText(day), forecast.balance, false],
+    ['Dia mais apertado: ' + dateText(forecast.low.date), forecast.low.balance, false]
   ]) {
     const row = el('div', undefined, 'report-line');
     row.append(el('span', label), el('b', signedValue ? signedMoney(value) : money(value), value < 0 ? 'negative' : ''));
@@ -414,7 +425,7 @@ function renderEntries() {
     const meta = [
       e.type === 'transfer' ? 'Transferência entre contas' : e.type === 'card_payment' ? 'Não é gasto novo: as compras já contam pelas parcelas' : (e.category || 'Outros'),
       e.kind === 'card' ? `compra em ${dateText(e.purchase_date)} · fatura de ${monthText(e.invoice_month)}` : '',
-      doc.people.length > 1 && e.type !== 'transfer' ? (e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id)) : '',
+      doc.people.length > 1 && e.type !== 'transfer' && (e.person_id || e.split_people?.length) ? (e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id)) : '',
       e.debt_id && e.kind !== 'debt' ? 'pagamento de dívida' : '',
       tagsText(e.tags)
     ].filter(Boolean).join(' · ');

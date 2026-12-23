@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>MONEI · Finanças da casa</title>
-  <link rel="stylesheet" href="/static/style.css?v=21">
-  <link rel="stylesheet" href="/static/redesign.css?v=21">
-  <link rel="stylesheet" href="/static/v2.css?v=21">
-  <script defer src="/static/app.js?v=21"></script>
+  <link rel="stylesheet" href="/static/style.css?v=22">
+  <link rel="stylesheet" href="/static/redesign.css?v=22">
+  <link rel="stylesheet" href="/static/v2.css?v=22">
+  <script defer src="/static/app.js?v=22"></script>
 </head>
 <body>
   <a class="skip-link" href="#page-title">Pular para o conteúdo</a>
@@ -52,7 +52,7 @@
           <div class="menu-list" role="menu">
             <button role="menuitem" id="settings-btn">Escolher arquivo ou pasta…</button>
             <button role="menuitem" id="download-btn">Baixar uma cópia (.json)</button>
-            <button role="menuitem" id="statement-btn">Importar extrato do banco (OFX/CSV)…</button>
+            <button role="menuitem" id="statement-btn">Importar extrato ou fatura (OFX/CSV)…</button>
             <button role="menuitem" id="finish-btn">Salvar e encerrar</button>
             <hr>
             <button role="menuitem" id="new-btn">Começar outro arquivo</button>
@@ -252,6 +252,7 @@
           <p>Escolha o mês de vencimento e clique em um cartão para ver saldo anterior, compras e pagamentos daquela fatura.</p>
         </div>
         <div class="actions">
+          <button class="quiet" id="cards-import-btn">Importar fatura</button>
           <button class="quiet" data-new="card">+ Cadastrar cartão</button>
           <button class="primary" data-quick="purchase">+ Compra no cartão</button>
         </div>
@@ -532,7 +533,7 @@
       </div>
     </section>
 
-    <footer>MONEI 2.0 · Seus dados ficam com você.</footer>
+    <footer>MONEI 2.1 · Seus dados ficam com você.</footer>
   </main>
 
   <!-- MODAIS -->
@@ -556,6 +557,7 @@
     <div class="eyebrow">BEM-VINDO AO MONEI</div>
     <h2>As contas da casa,<br>em um só lugar.</h2>
     <p>Um passo a passo curto ajuda você a cadastrar a primeira conta, o cartão (se tiver), o primeiro lançamento e a escolher onde guardar seus dados.</p>
+    <p class="error" id="welcome-note" role="status" hidden></p>
     <button class="primary wide" id="welcome-new">Começar do zero →</button>
     <button class="quiet wide" id="welcome-import">Abrir um arquivo do MONEI</button>
     <button class="quiet wide" id="recover-btn" hidden>Continuar de onde parei neste navegador</button>
@@ -586,7 +588,7 @@
 
   <dialog id="statement" class="wide-dialog">
     <div class="dialog-heading">
-      <h2>Importar extrato do banco</h2>
+      <h2>Importar extrato ou fatura</h2>
       <button class="close" id="statement-close" aria-label="Fechar">×</button>
     </div>
     <div id="statement-body"></div>
@@ -601,6 +603,10 @@
     <details class="storage-browser-details">
       <summary>Escolher outra pasta do computador</summary>
       <div id="storage-browser"></div>
+    </details>
+    <details class="storage-browser-details" id="storage-backups" hidden>
+      <summary>Voltar a uma cópia anterior</summary>
+      <div id="storage-backups-list" class="storage-file-list"></div>
     </details>
     <label class="storage-manual-label">Caminho do arquivo (.json)
       <input id="save-path" placeholder="C:\Users\seu-usuario\Documents\MONEI\financas-da-casa.json">

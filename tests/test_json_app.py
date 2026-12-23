@@ -45,7 +45,7 @@ def test_browser_script_has_no_module_dependency():
     assert "from './core.js'" not in js
     assert js.startswith('(()=>{')
     with TestClient(app) as client:
-        assert client.get('/api/version').json()['version']=='2.0.0'
+        assert client.get('/api/version').json()['version']=='2.1.0'
 
 def test_stale_tab_cannot_overwrite(tmp_path):
     target=tmp_path/'shared.json'
@@ -141,3 +141,17 @@ def test_backup_pruning_keeps_recent_and_daily(tmp_path):
     assert len(kept) == 30
     assert 'casa-2020-01-01_000000.json' not in kept
     assert (folder / 'outro-2026-12-20_000000.json').exists()
+
+def test_list_backups_of_one_file_newest_first(tmp_path):
+    target = tmp_path / 'casa.json'
+    folder = tmp_path / 'MONEI-backups'
+    with TestClient(app) as client:
+        assert client.post('/api/backups', json={'path': str(target)}).json() == {'backups': []}
+        folder.mkdir()
+        for name in ('casa-2026-12-01_080000.json', 'casa-2026-12-20_213045.json', 'outro-2026-12-21_000000.json', 'casa-notas.json'):
+            (folder / name).write_text(json.dumps(document()))
+        backups = client.post('/api/backups', json={'path': str(target)}).json()['backups']
+        assert [b['saved_at'] for b in backups] == ['2026-12-20T21:30:45', '2026-12-01T08:00:00']
+        assert client.post('/api/open-file', json={'path': backups[0]['path']}).json()['document'] == document()
+        for body in ([], {}, {'path': 'relativo.json'}):
+            assert client.post('/api/backups', json=body).status_code == 422

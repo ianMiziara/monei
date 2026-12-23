@@ -24,8 +24,9 @@ document.addEventListener('click', e => { if (menu.open && !menu.contains(e.targ
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
 $('#settings-btn').onclick = openStorage;
 $('#download-btn').onclick = download;
-$('#statement-btn').onclick = openStatement;
-$('#entries-import-btn').onclick = openStatement;
+$('#statement-btn').onclick = () => openStatement();
+$('#entries-import-btn').onclick = () => openStatement();
+$('#cards-import-btn').onclick = () => doc.cards.length ? openStatement(selectedCardId) : edit('card');
 $('#settings-close').onclick = () => closeForm($('#settings'));
 $('#enable-save').onclick = () => activateSavePath($('#save-path').value.trim());
 $('#disable-save').onclick = async () => {
@@ -109,13 +110,33 @@ try {
 if (recovery) {
   $('#recover-btn').hidden = false;
   $('#recover-btn').textContent = recoveredPath ? `Continuar com ${fileNameOnly(recoveredPath)}` : 'Continuar de onde parei neste navegador';
-  $('#recover-btn').onclick = () => {
-    start(recovery, recoveredPath, recoveredEtag);
-    lastSavedAt = recoveredSavedAt;
-    if (recoveredPath) saveDisk().catch(() => {});
-    fileStatus();
-    if (!doc.accounts.length) startOnboarding(0);
-  };
+  $('#recover-btn').onclick = resume;
+}
+
+function resume() {
+  start(recovery, recoveredPath, recoveredEtag);
+  lastSavedAt = recoveredSavedAt;
+  if (recoveredPath) saveDisk().catch(() => {});
+  fileStatus();
+  if (!doc.accounts.length) startOnboarding(0);
+}
+
+// Quem já usa o MONEI entra direto onde parou. A tela de boas-vindas só aparece no primeiro uso
+// ou quando o arquivo mudou (ou sumiu) fora deste navegador: aí a pessoa escolhe qual versão abrir.
+async function openWhereLeft() {
+  if (recovery?.accounts.length) {
+    if (!recoveredPath) return resume();
+    try {
+      const response = await fetch('/api/file-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: recoveredPath }), signal: AbortSignal.timeout(8000) });
+      const status = await response.json();
+      if (response.ok && status.exists && status.etag === recoveredEtag) return resume();
+      $('#welcome-note').textContent = response.ok && status.exists
+        ? `O arquivo ${fileNameOnly(recoveredPath)} foi alterado fora deste navegador. Abra o arquivo para ver a versão mais nova.`
+        : `Não encontrei o arquivo ${fileNameOnly(recoveredPath)} na pasta de sempre. A cópia deste navegador continua disponível.`;
+      $('#welcome-note').hidden = false;
+    } catch {}
+  }
+  $('#welcome').showModal();
 }
 
 fetch('/api/storage-info')
@@ -184,7 +205,8 @@ $('#csv-btn').onclick = () => {
 
 // Ciclo de vida
 window.addEventListener('beforeunload', e => {
-  if ((active && dirty()) || formChanged($('#editor')) || formChanged($('#settings'))) {
+  // Sem arquivo, tudo já está guardado no navegador: só avisa se houver algo que realmente se perderia.
+  if ((active && dirty() && (path || !recoveryAvailable)) || formChanged($('#editor')) || formChanged($('#settings'))) {
     if (active) cache();
     e.preventDefault();
     e.returnValue = '';
@@ -248,4 +270,6 @@ if ($('#forecast-date').value <= today()) $('#forecast-date').value = addMonths(
 $('#forecast-date').min = today();
 if (uiPrefs.privacyDefault) setPrivacy(true), document.documentElement.classList.add('privacy'), $('#privacy-toggle').textContent = 'Mostrar valores', $('#privacy-toggle').setAttribute('aria-pressed', 'true');
 render();
-$('#welcome').showModal();
+window.addEventListener('popstate', () => { const name = viewFromAddress(); if (name) view(name, false); });
+if (viewFromAddress()) view(viewFromAddress(), false);
+openWhereLeft();

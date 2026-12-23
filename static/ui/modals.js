@@ -653,6 +653,7 @@ function openStorage() {
   rememberForm($('#settings'));
   if (!$('#settings').open) $('#settings').showModal();
   loadStorageModal();
+  loadBackups();
 }
 
 async function loadStorageModal() {
@@ -700,6 +701,45 @@ async function loadStorageModal() {
     await browseFolder(info.quick_dirs[0]?.path || '');
   } catch {
     recentsEl.replaceChildren(el('p', 'Não foi possível listar as pastas. Digite o caminho abaixo ou use “Baixar uma cópia”.', 'note'));
+  }
+}
+
+// Cópias datadas do arquivo atual. Voltar a uma delas é uma alteração comum: dá para desfazer.
+async function loadBackups() {
+  const box = $('#storage-backups');
+  const list = $('#storage-backups-list');
+  box.hidden = !path;
+  list.replaceChildren();
+  if (!path) return;
+  try {
+    const response = await fetch('/api/backups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.detail);
+    if (!data.backups.length) list.append(el('p', 'Ainda não há cópias deste arquivo.', 'note'));
+    for (const b of data.backups) {
+      const row = el('div', undefined, 'storage-file-row');
+      row.append(el('b', dateText(b.saved_at.slice(0, 10)) + ' às ' + b.saved_at.slice(11, 16)), button('Voltar a esta cópia', () => restoreBackup(b), 'quiet'));
+      list.append(row);
+    }
+  } catch (err) {
+    list.append(el('p', err.message, 'error'));
+  }
+}
+
+async function restoreBackup(backup) {
+  try {
+    const response = await fetch('/api/open-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: backup.path }), signal: AbortSignal.timeout(15000) });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.detail);
+    const old = validate(data.document);
+    const when = dateText(backup.saved_at.slice(0, 10)) + ' às ' + backup.saved_at.slice(11, 16);
+    if (!await askConfirm(`A cópia de ${when} tem ${old.entries.length} lançamento(s), ${old.accounts.length} conta(s) e ${purchaseGroups(old).length} compra(s) no cartão. Hoje você tem ${doc.entries.length}, ${doc.accounts.length} e ${purchaseGroups(doc).length}. Voltar a essa cópia? O que está aberto agora também fica guardado nas cópias, e você pode desfazer.`, { title: 'Voltar a uma cópia anterior', confirm: 'Voltar a esta cópia' })) return;
+    if (path && dirty()) await saveDisk();
+    change(() => { doc = old; });
+    $('#settings').close();
+    notify(`Pronto: os dados voltaram para ${when}. Use “Desfazer” se não era isso.`);
+  } catch (err) {
+    $('#settings-error').textContent = err.message;
   }
 }
 

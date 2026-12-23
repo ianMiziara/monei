@@ -201,7 +201,10 @@ function projection(doc,count=6,start=today()){
  const end=addMonths(start.slice(0,7)+'-01',count);const events=scheduled(doc,start,end);let running=funds(doc,start).cash;const rows=[];
  for(let n=0;n<count;n++){const month=addMonths(start.slice(0,7)+'-01',n).slice(0,7);const items=events.filter(e=>e.date.startsWith(month));let income=0,expense=0;for(const e of items){const effect=cashEffect(doc,e);if(effect>0)income+=effect;else expense-=effect;}const incorporations=doc.accounts.filter(a=>a.kind!=='benefit'&&a.balance_date>start&&a.balance_date.startsWith(month)).reduce((s,a)=>s+a.balance_cents,0);running+=income-expense+incorporations;rows.push({month,income,expense,incorporations,balance:running,items});}return rows;
 }
-function dayProjection(doc,day,start=today()){if(!validDate(day)||day<start)throw Error('Escolha uma data a partir de hoje.');const events=scheduled(doc,start,day);const opening=funds(doc,start).cash;const delta=events.reduce((s,e)=>s+cashEffect(doc,e),0);const incorporation=doc.accounts.filter(a=>a.kind!=='benefit'&&a.balance_date>start&&a.balance_date<=day).reduce((s,a)=>s+a.balance_cents,0);return {opening,income:events.reduce((s,e)=>s+Math.max(0,cashEffect(doc,e)),0),expense:events.reduce((s,e)=>s-Math.min(0,cashEffect(doc,e)),0),balance:opening+delta+incorporation,events};}
+// Saldo no fim de cada dia em que algo muda. O primeiro item é o ponto de partida (hoje, já com o que vence hoje).
+function dailyBalances(opening,movements,start){const byDay=new Map([[start,0]]);for(const [date,value] of movements)byDay.set(date,(byDay.get(date)||0)+value);let balance=opening;return [...byDay].sort((a,b)=>a[0].localeCompare(b[0])).map(([date,delta])=>({date,balance:balance+=delta}));}
+// low = dia mais apertado do período. O saldo final pode ser positivo e mesmo assim faltar dinheiro no meio do caminho.
+function dayProjection(doc,day,start=today()){if(!validDate(day)||day<start)throw Error('Escolha uma data a partir de hoje.');const events=scheduled(doc,start,day);const opening=funds(doc,start).cash;const delta=events.reduce((s,e)=>s+cashEffect(doc,e),0);const opened=doc.accounts.filter(a=>a.kind!=='benefit'&&a.balance_date>start&&a.balance_date<=day);const incorporation=opened.reduce((s,a)=>s+a.balance_cents,0);const days=dailyBalances(opening,[...events.map(e=>[e.date,cashEffect(doc,e)]),...opened.map(a=>[a.balance_date,a.balance_cents])],start);const low=days.reduce((min,d)=>d.balance<min.balance?d:min);return {opening,days,low,income:events.reduce((s,e)=>s+Math.max(0,cashEffect(doc,e)),0),expense:events.reduce((s,e)=>s-Math.min(0,cashEffect(doc,e)),0),balance:opening+delta+incorporation,events};}
 // Relatório do mês. Gastos divididos contam a parte de cada pessoa; sem divisão, tudo vai para a pessoa do lançamento.
 function report(doc,month,personId=''){
  const personShare=row=>{if(!personId)return row.amount_cents;if(row.type==='expense'||row.credit)return shares(row).filter(([id])=>id===personId).reduce((s,[,v])=>s+v,0);return row.person_id===personId?row.amount_cents:0;};
@@ -334,13 +337,17 @@ function parseAmount(s){s=String(s??'').trim().replace(/R\$\s*/,'').replace(/\s/
 function parseOFX(text){const rows=[];const blocks=String(text).split(/<STMTTRN>/i).slice(1);for(const raw of blocks){const block=raw.split(/<\/STMTTRN>/i)[0];const tag=name=>{const m=block.match(new RegExp('<'+name+'>([^<\\r\\n]*)','i'));return m?m[1].trim():'';};const date=parseBrDate(tag('DTPOSTED'));const amount=parseAmount(tag('TRNAMT'));if(!date||amount===null||amount===0)continue;const desc=[tag('NAME'),tag('MEMO')].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' — ')||'Lançamento importado';rows.push({date,amount_cents:amount,description:desc.slice(0,200),fitid:tag('FITID')||null});}return rows;}
 function splitCsvLine(line,sep){const out=[];let cur='',q=false;for(let i=0;i<line.length;i++){const ch=line[i];if(q){if(ch==='"'){if(line[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=ch;}else if(ch==='"')q=true;else if(ch===sep){out.push(cur);cur='';}else cur+=ch;}out.push(cur);return out.map(s=>s.trim());}
 function parseCSV(text){
- const lines=String(text).replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return [];
+ let lines=String(text).replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return [];
+ // Muitos bancos escrevem agência, conta e período antes da tabela: começa na linha que tem data E valor no título.
+ const plain=l=>lower(l).normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+ const start=lines.slice(0,40).findIndex(l=>/[;,\t]/.test(l)&&/\b(data|date)\b/.test(plain(l))&&/valor|amount|quantia|credito|debito|entrada|saida/.test(plain(l)));
+ if(start>0)lines=lines.slice(start);
  const sep=[';','\t',','].map(s=>[s,splitCsvLine(lines[0],s).length]).sort((a,b)=>b[1]-a[1])[0][0];
  const rows=lines.map(l=>splitCsvLine(l,sep));
  const norm=s=>lower(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'');
  let header=rows[0].map(norm);let hasHeader=header.some(h=>/data|date|descri|hist|valor|amount|memo|lancamento/.test(h));
  let iDate=-1,iDesc=-1,iAmount=-1,iCredit=-1,iDebit=-1;
- if(hasHeader){header.forEach((h,i)=>{if(iDate<0&&/^data|date/.test(h))iDate=i;else if(iDesc<0&&/descri|hist|memo|estabelec|lancamento|titulo/.test(h))iDesc=i;else if(/credit|entrada/.test(h))iCredit=i;else if(/debit|saida/.test(h))iDebit=i;else if(iAmount<0&&/valor|amount|quantia/.test(h))iAmount=i;});}
+ if(hasHeader){header.forEach((h,i)=>{if(iDate<0&&/^data|date/.test(h))iDate=i;else if(iDesc<0&&/descri|hist|memo|estabelec|lancamento|titulo|title/.test(h))iDesc=i;else if(/credit|entrada/.test(h))iCredit=i;else if(/debit|saida/.test(h))iDebit=i;else if(iAmount<0&&/valor|amount|quantia/.test(h))iAmount=i;});}
  const body=hasHeader?rows.slice(1):rows;
  if(iDate<0||(iAmount<0&&iCredit<0&&iDebit<0)){const sample=body[0]||[];iDate=sample.findIndex(v=>parseBrDate(v));iAmount=sample.findIndex((v,i)=>i!==iDate&&parseAmount(v)!==null&&/\d/.test(v)&&!parseBrDate(v));iDesc=sample.findIndex((v,i)=>i!==iDate&&i!==iAmount&&v&&parseAmount(v)===null);}
  const out=[];
@@ -351,7 +358,8 @@ function parseStatement(text,name=''){const isOfx=/\.ofx$/i.test(name)||/<OFX>|<
 function importKey(accountId,row){return row.fitid?accountId+':ofx:'+row.fitid:accountId+':'+row.date+':'+row.amount_cents+':'+lower(row.description).replace(/\s+/g,' ').slice(0,60);}
 // Duplicado = mesmo identificador de importação, ou mesma conta + mesmo valor + mesmo tipo + data até 2 dias de diferença.
 function findDuplicate(doc,accountId,row){const key=importKey(accountId,row);const type=row.amount_cents>0?'income':'expense';const amount=Math.abs(row.amount_cents);return doc.entries.find(e=>e.import_id===key)||doc.entries.find(e=>e.account_id===accountId&&e.amount_cents===amount&&e.type===type&&Math.abs((new Date(e.date)-new Date(row.date))/86400000)<=2)||null;}
-const KEYWORDS=[[/uber|99 ?pop|99app|taxi|onibus|metro|combust|posto|shell|ipiranga|estaciona|pedagio/,'Transporte'],[/ifood|rappi|restaurante|lanchonete|padaria|pizza|burger|bar /,'Alimentação'],[/mercado|supermerc|atacad|assai|carrefour|hortifruti|acougue/,'Mercado'],[/farmacia|drogaria|droga|raia|pacheco|hospital|clinica|medic|laborat/,'Saúde'],[/netflix|spotify|prime video|disney|hbo|youtube|apple\.com|google|assinatura/,'Assinaturas'],[/aluguel|condominio|luz|energia|enel|light|cemig|agua|sabesp|gas|internet|vivo|claro|tim |oi /,'Moradia'],[/escola|faculdade|curso|livraria|udemy/,'Educação'],[/cinema|show|ingresso|steam|playstation|xbox/,'Lazer'],[/hotel|airbnb|passagem|latam|gol |azul /,'Viagem'],[/amazon|mercado livre|shopee|magalu|americanas|loja/,'Compras']];
+// A ordem importa: o primeiro que casar vence ("mercado livre" é compra, não mercado). \b evita acertos no meio da palavra (gasolina ≠ gás).
+const KEYWORDS=[[/\b(uber ?eats|ifood|rappi|restaurante|lanchonete|padaria|pizza\w*|burger|hamburg\w*|bar)\b/,'Alimentação'],[/\b(mercado ?livre|mercadolivre|amazon|shopee|magalu|magazine luiza|americanas|loja|lojas)\b/,'Compras'],[/\b(uber|99 ?pop|99 ?app|99|taxi|onibus|metro|combust\w*|gasolina|etanol|posto|shell|ipiranga|estaciona\w*|pedagio)\b/,'Transporte'],[/\b(mercado|supermerc\w*|atacad\w*|assai|carrefour|hortifruti|acougue|feira)\b/,'Mercado'],[/\b(farmacia\w*|drogaria\w*|droga|drogasil|raia|pacheco|hospital|clinica|medic\w*|laborat\w*|dentista)\b/,'Saúde'],[/\b(netflix|spotify|prime video|disney\w*|hbo|youtube|apple\.com|google|assinatura)\b/,'Assinaturas'],[/\b(aluguel|condominio|luz|energia|enel|light|cemig|agua|sabesp|gas|internet|vivo|claro|tim|oi)\b/,'Moradia'],[/\b(escola|faculdade|curso|livraria|udemy)\b/,'Educação'],[/\b(cinema|show|ingresso\w*|steam|playstation|xbox)\b/,'Lazer'],[/\b(hotel|airbnb|passagem|latam|gol|azul)\b/,'Viagem']];
 const INCOME_KEYWORDS=[[/salario|folha|pagto sal|provento/,'Salário'],[/vale|alelo|sodexo|ticket|vr |va /,'Vale-refeição'],[/reembolso|estorno|devolu/,'Reembolso']];
 // Prévia da importação: para cada linha, tipo, categoria sugerida e se é duplicado
 // (já existe no MONEI ou repete uma linha anterior do mesmo arquivo). Duplicados e linhas antes do saldo inicial vêm desmarcados.
@@ -365,13 +373,30 @@ function importPlan(doc,accountId,rows){
 function importEntries(account,items,ref=today(),newId=()=>crypto.randomUUID()){
  return items.map(it=>({id:newId(),account_id:account.id,person_id:account.person_id,description:it.row.description,amount_cents:Math.abs(it.row.amount_cents),type:it.type,category:it.category,date:it.row.date,status:it.row.date>ref?'planned':'paid',destination_id:null,import_id:it.key}));
 }
+// ===== Importar fatura de cartão =====
+// Na fatura, compra vem positiva em alguns bancos (Nubank) e negativa em outros. O sinal da maioria das linhas diz qual é o caso.
+function cardImportPlan(doc,cardId,month,rows){
+ if(!(doc.cards||[]).some(c=>c.id===cardId))throw Error('Escolha o cartão da fatura.');if(!isMonth(month))throw Error('Escolha em que mês a fatura vence.');
+ const sign=rows.filter(r=>r.amount_cents>0).length*2>=rows.length?1:-1;
+ // Cada compra já registrada só pode explicar uma linha do arquivo.
+ const known=(doc.purchases||[]).filter(p=>p.card_id===cardId&&p.invoice_month===month);const used=new Set();
+ return rows.map((row,index)=>{const amount=row.amount_cents*sign;const credit=amount<0;
+  const existing=credit?null:known.find(p=>!used.has(p.id)&&p.amount_cents===amount);if(existing)used.add(existing.id);
+  return {row,index,amount_cents:Math.abs(amount),credit,category:suggestCategory(doc,row.description,'expense'),duplicate:existing||null,checked:!credit&&!existing};});
+}
+function cardImportPurchases(card,month,items,newId=()=>crypto.randomUUID()){
+ return items.filter(it=>!it.credit).flatMap(it=>purchaseParts({group_id:newId(),description:it.row.description,category:it.category,person_id:card.person_id,card_id:card.id,date:it.row.date,amount_cents:it.amount_cents,installments:1,first_month:month}));
+}
 function suggestCategory(doc,description,type){
  const key=lower(description);const names=new Set(categoriesOf(doc,type).map(c=>c.name));
  const exact=suggestionCatalog(doc).find(s=>lower(s.description)===key&&s.type===type&&names.has(s.category));if(exact)return exact.category;
- const words=key.split(/[^a-z0-9à-ú]+/).filter(w=>w.length>3);
- if(words.length){const past=[...doc.entries,...(doc.purchases||[]).map(p=>({...p,type:'expense'}))].filter(e=>e.type===type&&names.has(e.category));let best=null,score=0;for(const e of past){const s=words.filter(w=>lower(e.description).includes(w)).length;if(s>score){score=s;best=e.category;}}if(best)return best;}
+ // Histórico parecido só vence as palavras conhecidas quando mais da metade do texto combina ("Uber Eats" não é "Uber").
+ const words=key.split(/[^a-z0-9à-ú]+/).filter(w=>w.length>3);let similar=null,score=0;
+ if(words.length)for(const e of [...doc.entries,...(doc.purchases||[]).map(p=>({...p,type:'expense'}))]){if(e.type!==type||!names.has(e.category))continue;const hits=words.filter(w=>lower(e.description).includes(w)).length;if(hits>score){score=hits;similar=e.category;}}
+ if(similar&&score*2>words.length)return similar;
  const plain=key.normalize('NFD').replace(/[\u0300-\u036f]/g,'')+' ';
  for(const [re,cat] of type==='income'?INCOME_KEYWORDS:KEYWORDS)if(re.test(plain)&&names.has(cat))return cat;
+ if(similar)return similar;
  const fallback=type==='income'?'Outras entradas':'Outros';return names.has(fallback)?fallback:([...names][0]||fallback);
 }
 
@@ -435,9 +460,16 @@ const titles = {
   reports: 'Relatórios'
 };
 
+// Endereço de cada tela: F5, voltar e avançar do navegador mantêm a pessoa onde ela estava.
+const SLUGS = {
+  overview: 'inicio', entries: 'lancamentos', cards: 'cartoes', accounts: 'contas', future: 'planejar',
+  debts: 'dividas', reports: 'relatorios', people: 'pessoas', categories: 'categorias', preferences: 'configuracoes'
+};
+const viewFromAddress = () => Object.keys(SLUGS).find(name => '#/' + SLUGS[name] === location.hash);
+
 const dateText = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
 const shortDate = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-const monthText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' });
+const monthText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') + '/' + s.slice(2, 4);
 const monthLongText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
 const timeText = iso => {
   const d = new Date(iso);
@@ -713,7 +745,8 @@ function download() {
   notify('Cópia baixada. Ela não se atualiza sozinha: para salvar sempre, escolha um arquivo no PC.');
 }
 
-function view(name) {
+function view(name, remember = true) {
+  const changed = $('#' + name).hidden;
   $$('.view').forEach(e => e.hidden = e.id !== name);
   $$('nav [data-view]').forEach(e => {
     e.classList.toggle('selected', e.dataset.view === name);
@@ -721,6 +754,8 @@ function view(name) {
   });
   $('#page-title').textContent = titles[name];
   $('#page-title').focus({ preventScroll: true });
+  if (changed) window.scrollTo(0, 0);
+  if (remember && viewFromAddress() !== name) history.pushState(null, '', '#/' + SLUGS[name]);
 }
 
 function start(data, newPath = '', etag = null) {
@@ -1482,6 +1517,7 @@ function openStorage() {
   rememberForm($('#settings'));
   if (!$('#settings').open) $('#settings').showModal();
   loadStorageModal();
+  loadBackups();
 }
 
 async function loadStorageModal() {
@@ -1529,6 +1565,45 @@ async function loadStorageModal() {
     await browseFolder(info.quick_dirs[0]?.path || '');
   } catch {
     recentsEl.replaceChildren(el('p', 'Não foi possível listar as pastas. Digite o caminho abaixo ou use “Baixar uma cópia”.', 'note'));
+  }
+}
+
+// Cópias datadas do arquivo atual. Voltar a uma delas é uma alteração comum: dá para desfazer.
+async function loadBackups() {
+  const box = $('#storage-backups');
+  const list = $('#storage-backups-list');
+  box.hidden = !path;
+  list.replaceChildren();
+  if (!path) return;
+  try {
+    const response = await fetch('/api/backups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.detail);
+    if (!data.backups.length) list.append(el('p', 'Ainda não há cópias deste arquivo.', 'note'));
+    for (const b of data.backups) {
+      const row = el('div', undefined, 'storage-file-row');
+      row.append(el('b', dateText(b.saved_at.slice(0, 10)) + ' às ' + b.saved_at.slice(11, 16)), button('Voltar a esta cópia', () => restoreBackup(b), 'quiet'));
+      list.append(row);
+    }
+  } catch (err) {
+    list.append(el('p', err.message, 'error'));
+  }
+}
+
+async function restoreBackup(backup) {
+  try {
+    const response = await fetch('/api/open-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: backup.path }), signal: AbortSignal.timeout(15000) });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.detail);
+    const old = validate(data.document);
+    const when = dateText(backup.saved_at.slice(0, 10)) + ' às ' + backup.saved_at.slice(11, 16);
+    if (!await askConfirm(`A cópia de ${when} tem ${old.entries.length} lançamento(s), ${old.accounts.length} conta(s) e ${purchaseGroups(old).length} compra(s) no cartão. Hoje você tem ${doc.entries.length}, ${doc.accounts.length} e ${purchaseGroups(doc).length}. Voltar a essa cópia? O que está aberto agora também fica guardado nas cópias, e você pode desfazer.`, { title: 'Voltar a uma cópia anterior', confirm: 'Voltar a esta cópia' })) return;
+    if (path && dirty()) await saveDisk();
+    change(() => { doc = old; });
+    $('#settings').close();
+    notify(`Pronto: os dados voltaram para ${when}. Use “Desfazer” se não era isso.`);
+  } catch (err) {
+    $('#settings-error').textContent = err.message;
   }
 }
 
@@ -1938,6 +2013,15 @@ function upcoming(container, events, { limit = 5, emptyTitle = 'Nada previsto po
   if (events.length > limit) container.append(el('p', `+ ${events.length - limit} outro(s) no período.`, 'note'));
 }
 
+// O dia mais apertado do período: o saldo final pode ser bom e ainda assim faltar no meio do caminho.
+function tightestDay(outlook) {
+  const { low } = outlook;
+  const when = low.date === today() ? 'hoje' : dateText(low.date);
+  if (low.balance < 0) return `Dia mais apertado: ${when}, com ${money(low.balance)}. Adie um pagamento ou garanta uma entrada antes dessa data.`;
+  const reserved = goalsReserved(doc);
+  return `Dia mais apertado: ${when}, com ${money(low.balance)}.` + (reserved > low.balance ? ` Isso é menos que os ${money(reserved)} guardados em metas.` : '');
+}
+
 function renderOutlook() {
   const end = addDays(today(), 30);
   const outlook = dayProjection(doc, end);
@@ -1946,7 +2030,8 @@ function renderOutlook() {
   const detail = el('div');
   detail.append(
     el('span', 'PRÓXIMOS 30 DIAS', 'eyebrow'),
-    el('h2', outlook.balance < 0 ? 'Há compromissos acima do seu dinheiro livre.' : 'Dá para pagar o que está previsto.'),
+    el('h2', outlook.low.balance < 0 ? `Vai faltar dinheiro em ${shortDate(outlook.low.date)}.` : 'Dá para pagar o que está previsto.'),
+    el('p', tightestDay(outlook), 'tightest' + (outlook.low.balance < 0 ? ' negative' : '')),
     el('p', `De hoje até ${dateText(end)}: ${signedMoney(outlook.income)} de entradas e ${signedMoney(-outlook.expense)} de saídas previstas (faturas, contas que se repetem, dívidas e previstos). VR não entra.`)
   );
   const value = el('div', undefined, 'outlook-value');
@@ -2016,7 +2101,8 @@ function render() {
     ['Dinheiro livre hoje', forecast.opening, false],
     ['Entradas previstas', forecast.income, true],
     ['Saídas previstas', -forecast.expense, true],
-    ['Dinheiro livre em ' + dateText(day), forecast.balance, false]
+    ['Dinheiro livre em ' + dateText(day), forecast.balance, false],
+    ['Dia mais apertado: ' + dateText(forecast.low.date), forecast.low.balance, false]
   ]) {
     const row = el('div', undefined, 'report-line');
     row.append(el('span', label), el('b', signedValue ? signedMoney(value) : money(value), value < 0 ? 'negative' : ''));
@@ -2192,7 +2278,7 @@ function renderEntries() {
     const meta = [
       e.type === 'transfer' ? 'Transferência entre contas' : e.type === 'card_payment' ? 'Não é gasto novo: as compras já contam pelas parcelas' : (e.category || 'Outros'),
       e.kind === 'card' ? `compra em ${dateText(e.purchase_date)} · fatura de ${monthText(e.invoice_month)}` : '',
-      doc.people.length > 1 && e.type !== 'transfer' ? (e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id)) : '',
+      doc.people.length > 1 && e.type !== 'transfer' && (e.person_id || e.split_people?.length) ? (e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id)) : '',
       e.debt_id && e.kind !== 'debt' ? 'pagamento de dívida' : '',
       tagsText(e.tags)
     ].filter(Boolean).join(' · ');
@@ -2294,22 +2380,22 @@ function renderCards() {
     const progressPct = det.total > 0 ? Math.min(100, Math.round((det.paid / det.total) * 100)) : 0;
     const track = el('div', undefined, 'bar-track');
     const fill = el('div', undefined, 'bar-fill');
-    fill.style.width = progressPct + '%';
+    fill.style.width = (isPrivate() ? 0 : progressPct) + '%';
     track.append(fill);
     const usage = cardUsage(doc, c);
     const limitBox = el('div', undefined, 'limit-box');
     if (usage.limit) {
       const lt = el('div', undefined, 'bar-track meter');
       const lf = el('div', undefined, 'bar-fill level-' + usage.level);
-      lf.style.width = Math.min(100, usage.pct) + '%';
+      lf.style.width = (isPrivate() ? 0 : Math.min(100, usage.pct)) + '%';
       lt.append(lf);
       lt.setAttribute('role', 'meter');
       lt.setAttribute('aria-valuemin', '0');
       lt.setAttribute('aria-valuemax', '100');
-      lt.setAttribute('aria-valuenow', String(Math.round(usage.pct)));
+      if (!isPrivate()) lt.setAttribute('aria-valuenow', String(Math.round(usage.pct)));
       lt.setAttribute('aria-label', 'Limite usado');
       limitBox.append(
-        el('small', `Limite usado: ${Math.round(usage.pct)}% · ${money(usage.used)} de ${money(usage.limit)}`, usage.level === 'over' ? 'negative' : ''),
+        el('small', `Limite usado: ${isPrivate() ? '' : Math.round(usage.pct) + '% · '}${money(usage.used)} de ${money(usage.limit)}`, usage.level === 'over' ? 'negative' : ''),
         lt,
         el('small', usage.available >= 0 ? `Disponível: ${money(usage.available)}` : `Acima do limite em ${money(-usage.available)}`, 'note-inline')
       );
@@ -2324,7 +2410,7 @@ function renderCards() {
       el('p', `Fatura de ${monthText(month)} · Fecha ${dateText(closingDate(c, month))} · Vence ${dateText(dueDate(c, month))}`),
       el('div', money(det.remaining), 'amount'),
       el('p', det.total > 0
-        ? `Total da fatura: ${money(det.total)} · Já pago: ${money(det.paid)} (${progressPct}%)`
+        ? `Total da fatura: ${money(det.total)} · Já pago: ${money(det.paid)} ${isPrivate() ? '' : `(${progressPct}%)`}`
         : 'Nenhuma compra ou saldo nesta fatura.'),
       track,
       limitBox
@@ -2590,7 +2676,7 @@ function meter(pct, level, label) {
   track.setAttribute('role', 'meter');
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', '100');
-  track.setAttribute('aria-valuenow', String(Math.round(Math.min(100, pct))));
+  if (!isPrivate()) track.setAttribute('aria-valuenow', String(Math.round(Math.min(100, pct))));
   track.setAttribute('aria-label', label);
   return track;
 }
@@ -2727,6 +2813,32 @@ function copyPreviousBudgets() {
   notify(`${toCopy.length} orçamento(s) copiado(s) de ${monthText(source)}.`);
 }
 
+// Histórico da meta: ver e corrigir o que foi guardado ou retirado.
+function goalHistory(goal) {
+  const box = el('details', undefined, 'debt-payments');
+  box.append(el('summary', `Movimentos (${goal.contributions.length})`));
+  for (const c of [...goal.contributions].sort((a, b) => b.date.localeCompare(a.date))) {
+    const line = el('div', undefined, 'report-line');
+    line.append(el('span', `${dateText(c.date)} · ${c.amount_cents > 0 ? 'guardado' : 'retirado'}`), el('b', signedMoney(c.amount_cents)), button('Excluir', () => removeGoalMove(goal.id, c.id), 'text-btn danger-text'));
+    box.append(line);
+  }
+  return box;
+}
+
+async function removeGoalMove(goalId, moveId) {
+  const move = doc.goals.find(g => g.id === goalId)?.contributions.find(c => c.id === moveId);
+  if (!move || !await askConfirm(`Excluir o movimento de ${signedMoney(move.amount_cents)} em ${dateText(move.date)}?`, { title: 'Excluir movimento da meta', confirm: 'Excluir', danger: true })) return;
+  try {
+    change(() => {
+      const goal = doc.goals.find(g => g.id === goalId);
+      goal.contributions = goal.contributions.filter(c => c.id !== moveId);
+    });
+    notify('Movimento excluído. Use “Desfazer” se foi sem querer.');
+  } catch (e) {
+    notify(e.message, true);
+  }
+}
+
 function renderGoals() {
   const root = $('#goal-list');
   root.replaceChildren();
@@ -2753,6 +2865,7 @@ function renderGoals() {
     if (info.saved > 0) actions.append(button('Retirar', () => edit('goalmove', null, { goal_id: g.id, direction: 'out' })));
     actions.append(button('Editar', () => edit('goal', g.id)), button('Excluir', () => remove('goals', g.id), 'text-btn danger-text'));
     card.append(head, el('div', money(info.saved), 'amount'), ring, el('p', lines.join(' · ')), el('p', suggestion, 'goal-suggestion' + (info.late ? ' negative' : '')), actions);
+    if (g.contributions?.length) card.append(goalHistory(g));
     root.append(card);
   }
   const reserved = goalsReserved(doc);
@@ -3099,8 +3212,11 @@ $('#onboarding').addEventListener('cancel', () => {
 // Importar extrato OFX/CSV: prévia, detecção de duplicados e sugestão de categoria.
 let statementRows = [];
 let statementName = '';
+let statementTarget = '';
 
-function openStatement() {
+// target: conta ou cartão que já vem escolhido na prévia.
+function openStatement(target = '') {
+  statementTarget = target;
   if (!doc.accounts.length) {
     notify('Cadastre a conta do banco antes de importar o extrato.');
     startOnboarding();
@@ -3126,25 +3242,52 @@ $('#statement-input').onchange = async e => {
     if (file.size > 5000000) throw Error('Arquivo maior que 5 MB.');
     statementRows = parseStatement(await readStatementFile(file), file.name).slice(0, 2000);
     statementName = file.name;
-    showStatement();
+    showStatement(statementTarget);
   } catch (error) {
     notify('Não foi possível ler o extrato: ' + error.message, true);
   }
 };
 
-function showStatement(accountId) {
+// Mês da fatura sugerido: o ciclo em que cai a compra mais recente do arquivo.
+function suggestedInvoiceMonth(card) {
+  const sign = statementRows.filter(r => r.amount_cents > 0).length * 2 >= statementRows.length ? 1 : -1;
+  const dates = statementRows.filter(r => r.amount_cents * sign > 0).map(r => r.date).sort();
+  return invoiceMonth(card, dates.at(-1) || today());
+}
+
+function showStatement(targetId, month) {
   const body = $('#statement-body');
   body.replaceChildren();
-  const cashAccounts = doc.accounts;
-  const account = cashAccounts.find(a => a.id === accountId) || cashAccounts.find(a => a.kind === 'bank') || cashAccounts[0];
+  const card = doc.cards.find(c => c.id === targetId);
+  const account = doc.accounts.find(a => a.id === targetId) || doc.accounts.find(a => a.kind === 'bank') || doc.accounts[0];
   const top = el('div', undefined, 'statement-top');
-  const label = el('label', 'Esse extrato é de qual conta?');
+  const label = el('label', 'De onde é esse arquivo?');
   const select = el('select');
-  for (const a of cashAccounts) select.append(new Option(a.name + (doc.people.length > 1 ? ' · ' + a.owner : ''), a.id));
-  select.value = account.id;
+  select.id = 'statement-target';
+  for (const [title, options] of [['Extrato da conta', doc.accounts.map(a => [a.name + (doc.people.length > 1 ? ' · ' + a.owner : ''), a.id])], ['Fatura do cartão', doc.cards.map(c => [cardLabel(doc, c), c.id])]]) {
+    if (!options.length) continue;
+    const group = document.createElement('optgroup');
+    group.label = title;
+    for (const [name, id] of options) group.append(new Option(name, id));
+    select.append(group);
+  }
+  select.value = card ? card.id : account.id;
   select.onchange = () => showStatement(select.value);
   label.append(select);
-  top.append(label, el('p', `${statementName}: ${statementRows.length} lançamento(s) encontrados. Confira a categoria sugerida. Possíveis duplicados vêm desmarcados.`, 'note'));
+  top.append(label);
+  if (card) {
+    month ||= suggestedInvoiceMonth(card);
+    const monthLabel = el('label', 'Essa fatura vence em');
+    const monthInput = el('input');
+    monthInput.type = 'month';
+    monthInput.id = 'statement-month';
+    monthInput.value = month;
+    monthInput.onchange = () => showStatement(card.id, monthInput.value);
+    monthLabel.append(monthInput);
+    top.append(monthLabel);
+    if (card.opening_debt_cents && card.opening_month === month) top.append(el('p', `Atenção: você já informou ${money(card.opening_debt_cents)} como valor inicial desta fatura. Se importar as mesmas compras, elas contam duas vezes. Zere o valor inicial em “Editar cartão” antes.`, 'warn-text'));
+  }
+  top.append(el('p', `${statementName}: ${statementRows.length} lançamento(s) encontrados. Confira a categoria sugerida. Possíveis duplicados vêm desmarcados.`, 'note'));
   body.append(top);
 
   const wrap = el('div', undefined, 'table-wrap statement-table');
@@ -3153,25 +3296,28 @@ function showStatement(accountId) {
   for (const h of ['', 'Data', 'Descrição', 'Valor', 'Categoria', 'Situação']) head.append(el('th', h));
   table.append(head);
   const controls = [];
-  for (const item of importPlan(doc, account.id, statementRows)) {
-    const { row, type, duplicate, repeatedInFile, before } = item;
-    const tr = el('tr', undefined, duplicate || repeatedInFile ? 'is-duplicate' : before ? 'is-disabled' : '');
+  const plan = card ? cardImportPlan(doc, card.id, month, statementRows) : importPlan(doc, account.id, statementRows);
+  for (const item of plan) {
+    const { row, duplicate, repeatedInFile, before, credit } = item;
+    const type = card ? 'expense' : item.type;
+    const tr = el('tr', undefined, duplicate || repeatedInFile ? 'is-duplicate' : before || credit ? 'is-disabled' : '');
     const check = el('input');
     check.type = 'checkbox';
     check.checked = item.checked;
-    check.disabled = before;
+    check.disabled = Boolean(before || credit);
     check.setAttribute('aria-label', 'Importar ' + row.description);
     const cat = el('select');
     for (const [v, t] of categoryOptions(type)) cat.append(new Option(t, v));
     cat.value = item.category;
-    const status = before ? `Antes do saldo inicial (${dateText(account.balance_date)}) — já está no saldo`
+    const status = credit ? 'Pagamento ou estorno: não é compra, fica de fora'
+      : before ? `Antes do saldo inicial (${dateText(account.balance_date)}) — já está no saldo`
       : duplicate ? `Possível duplicado: “${duplicate.description}” em ${dateText(duplicate.date)} já está no MONEI`
       : repeatedInFile ? 'Repetido no próprio arquivo (marque se forem mesmo dois gastos)' : 'Novo';
     const checkCell = el('td');
     checkCell.append(check);
     const catCell = el('td');
     catCell.append(cat);
-    tr.append(checkCell, el('td', dateText(row.date)), el('td', row.description), el('td', signedMoney(row.amount_cents), type === 'income' ? 'amount-pos' : 'amount-neg'), catCell, el('td', status, duplicate || repeatedInFile || before ? 'warn-text' : 'note-inline'));
+    tr.append(checkCell, el('td', dateText(row.date)), el('td', row.description), el('td', signedMoney(card ? (credit ? 1 : -1) * item.amount_cents : row.amount_cents), type === 'income' || credit ? 'amount-pos' : 'amount-neg'), catCell, el('td', status, duplicate || repeatedInFile || before || credit ? 'warn-text' : 'note-inline'));
     table.append(tr);
     controls.push({ item, check, cat });
   }
@@ -3179,10 +3325,10 @@ function showStatement(accountId) {
   body.append(wrap);
 
   const actions = el('div', undefined, 'dialog-actions');
-  const importBtn = button('', () => importStatement(account, controls), 'primary');
+  const importBtn = button('', () => card ? importInvoice(card, month, controls) : importStatement(account, controls), 'primary');
   const sync = () => {
     const n = controls.filter(c => c.check.checked).length;
-    importBtn.textContent = `Importar ${n} lançamento(s)`;
+    importBtn.textContent = `Importar ${n} ${card ? 'compra(s)' : 'lançamento(s)'}`;
     importBtn.disabled = !n;
   };
   table.addEventListener('change', sync);
@@ -3201,6 +3347,21 @@ function importStatement(account, controls) {
     $('#statement').close();
     notify(`${chosen.length} lançamento(s) importado(s) para ${account.name}. Use “Desfazer” se algo saiu errado.`);
     view('entries');
+  } catch (error) {
+    notify('Não foi possível importar: ' + error.message, true);
+  }
+}
+
+// Cada linha vira uma compra à vista na fatura escolhida (a fatura do banco já traz só a parcela do mês).
+function importInvoice(card, month, controls) {
+  const chosen = controls.filter(c => c.check.checked);
+  try {
+    change(() => {
+      doc.purchases.push(...cardImportPurchases(card, month, chosen.map(c => ({ ...c.item, category: c.cat.value }))));
+    });
+    $('#statement').close();
+    notify(`${chosen.length} compra(s) importada(s) na fatura de ${monthText(month)} do ${card.name}. Use “Desfazer” se algo saiu errado.`);
+    openInvoice(card.id, month);
   } catch (error) {
     notify('Não foi possível importar: ' + error.message, true);
   }
@@ -3234,8 +3395,9 @@ document.addEventListener('click', e => { if (menu.open && !menu.contains(e.targ
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
 $('#settings-btn').onclick = openStorage;
 $('#download-btn').onclick = download;
-$('#statement-btn').onclick = openStatement;
-$('#entries-import-btn').onclick = openStatement;
+$('#statement-btn').onclick = () => openStatement();
+$('#entries-import-btn').onclick = () => openStatement();
+$('#cards-import-btn').onclick = () => doc.cards.length ? openStatement(selectedCardId) : edit('card');
 $('#settings-close').onclick = () => closeForm($('#settings'));
 $('#enable-save').onclick = () => activateSavePath($('#save-path').value.trim());
 $('#disable-save').onclick = async () => {
@@ -3319,13 +3481,33 @@ try {
 if (recovery) {
   $('#recover-btn').hidden = false;
   $('#recover-btn').textContent = recoveredPath ? `Continuar com ${fileNameOnly(recoveredPath)}` : 'Continuar de onde parei neste navegador';
-  $('#recover-btn').onclick = () => {
-    start(recovery, recoveredPath, recoveredEtag);
-    lastSavedAt = recoveredSavedAt;
-    if (recoveredPath) saveDisk().catch(() => {});
-    fileStatus();
-    if (!doc.accounts.length) startOnboarding(0);
-  };
+  $('#recover-btn').onclick = resume;
+}
+
+function resume() {
+  start(recovery, recoveredPath, recoveredEtag);
+  lastSavedAt = recoveredSavedAt;
+  if (recoveredPath) saveDisk().catch(() => {});
+  fileStatus();
+  if (!doc.accounts.length) startOnboarding(0);
+}
+
+// Quem já usa o MONEI entra direto onde parou. A tela de boas-vindas só aparece no primeiro uso
+// ou quando o arquivo mudou (ou sumiu) fora deste navegador: aí a pessoa escolhe qual versão abrir.
+async function openWhereLeft() {
+  if (recovery?.accounts.length) {
+    if (!recoveredPath) return resume();
+    try {
+      const response = await fetch('/api/file-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: recoveredPath }), signal: AbortSignal.timeout(8000) });
+      const status = await response.json();
+      if (response.ok && status.exists && status.etag === recoveredEtag) return resume();
+      $('#welcome-note').textContent = response.ok && status.exists
+        ? `O arquivo ${fileNameOnly(recoveredPath)} foi alterado fora deste navegador. Abra o arquivo para ver a versão mais nova.`
+        : `Não encontrei o arquivo ${fileNameOnly(recoveredPath)} na pasta de sempre. A cópia deste navegador continua disponível.`;
+      $('#welcome-note').hidden = false;
+    } catch {}
+  }
+  $('#welcome').showModal();
 }
 
 fetch('/api/storage-info')
@@ -3394,7 +3576,8 @@ $('#csv-btn').onclick = () => {
 
 // Ciclo de vida
 window.addEventListener('beforeunload', e => {
-  if ((active && dirty()) || formChanged($('#editor')) || formChanged($('#settings'))) {
+  // Sem arquivo, tudo já está guardado no navegador: só avisa se houver algo que realmente se perderia.
+  if ((active && dirty() && (path || !recoveryAvailable)) || formChanged($('#editor')) || formChanged($('#settings'))) {
     if (active) cache();
     e.preventDefault();
     e.returnValue = '';
@@ -3458,6 +3641,8 @@ if ($('#forecast-date').value <= today()) $('#forecast-date').value = addMonths(
 $('#forecast-date').min = today();
 if (uiPrefs.privacyDefault) setPrivacy(true), document.documentElement.classList.add('privacy'), $('#privacy-toggle').textContent = 'Mostrar valores', $('#privacy-toggle').setAttribute('aria-pressed', 'true');
 render();
-$('#welcome').showModal();
+window.addEventListener('popstate', () => { const name = viewFromAddress(); if (name) view(name, false); });
+if (viewFromAddress()) view(viewFromAddress(), false);
+openWhereLeft();
 
 })();

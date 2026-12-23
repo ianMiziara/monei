@@ -58,9 +58,16 @@ const titles = {
   reports: 'Relatórios'
 };
 
+// Endereço de cada tela: F5, voltar e avançar do navegador mantêm a pessoa onde ela estava.
+const SLUGS = {
+  overview: 'inicio', entries: 'lancamentos', cards: 'cartoes', accounts: 'contas', future: 'planejar',
+  debts: 'dividas', reports: 'relatorios', people: 'pessoas', categories: 'categorias', preferences: 'configuracoes'
+};
+const viewFromAddress = () => Object.keys(SLUGS).find(name => '#/' + SLUGS[name] === location.hash);
+
 const dateText = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
 const shortDate = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-const monthText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' });
+const monthText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') + '/' + s.slice(2, 4);
 const monthLongText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
 const timeText = iso => {
   const d = new Date(iso);
@@ -336,7 +343,8 @@ function download() {
   notify('Cópia baixada. Ela não se atualiza sozinha: para salvar sempre, escolha um arquivo no PC.');
 }
 
-function view(name) {
+function view(name, remember = true) {
+  const changed = $('#' + name).hidden;
   $$('.view').forEach(e => e.hidden = e.id !== name);
   $$('nav [data-view]').forEach(e => {
     e.classList.toggle('selected', e.dataset.view === name);
@@ -344,6 +352,8 @@ function view(name) {
   });
   $('#page-title').textContent = titles[name];
   $('#page-title').focus({ preventScroll: true });
+  if (changed) window.scrollTo(0, 0);
+  if (remember && viewFromAddress() !== name) history.pushState(null, '', '#/' + SLUGS[name]);
 }
 
 function start(data, newPath = '', etag = null) {

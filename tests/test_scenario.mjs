@@ -401,4 +401,49 @@ test('comparativo: mês anterior zerado mostra a diferença em reais', () => {
 test('o servidor Python aceita o documento do cenário', () => {
   fs.writeFileSync(new URL('./scenario.generated.json', import.meta.url), JSON.stringify(scenario()));
 });
+// ===== 2.1 =====
+test('dia mais apertado: saldo final positivo não esconde a falta de dinheiro no meio do período', () => {
+  const d = c.blank();
+  d.accounts = [{ id: 'a', name: 'Banco', kind: 'bank', person_id: 'self', balance_cents: R(1000), balance_date: '2026-01-01' }];
+  d.rules = [
+    { id: 'alu', name: 'Aluguel', type: 'expense', category: 'Moradia', account_id: 'a', person_id: 'self', amount_cents: R(1500), start_date: '2026-02-03' },
+    { id: 'sal', name: 'Salário', type: 'income', category: 'Salário', account_id: 'a', person_id: 'self', amount_cents: R(3000), start_date: '2026-02-10' }
+  ];
+  const p = c.dayProjection(c.validate(d), '2026-02-28', '2026-02-01');
+  assert.equal(p.balance, R(2500));                                       // 1000 − 1500 + 3000
+  assert.deepEqual(p.low, { date: '2026-02-03', balance: R(-500) });      // 1000 − 1500
+  assert.equal(p.days.at(-1).balance, p.balance);
+  // Sem nada previsto, o dia mais apertado é hoje.
+  d.rules = [];
+  assert.deepEqual(c.dayProjection(d, '2026-02-28', '2026-02-01').low, { date: '2026-02-01', balance: R(1000) });
+});
+test('importar CSV com linhas de agência e período antes da tabela', () => {
+  const rows = c.parseCSV('Extrato conta corrente\nConta;12345-6\nPeríodo;01/02/2026 a 28/02/2026\n\nData Lançamento;Descrição;Valor;Saldo\n01/02/2026;Mercado;-50,00;950,00\n02/02/2026;Pix recebido;100,00;1.050,00');
+  assert.deepEqual(rows.map(r => [r.date, r.amount_cents, r.description]), [['2026-02-01', R(-50), 'Mercado'], ['2026-02-02', R(100), 'Pix recebido']]);
+});
+test('sugestão de categoria não confunde palavras parecidas', () => {
+  const d = c.blank();
+  const got = Object.fromEntries(['Gasolina', 'Conta de gás', 'Mercado Livre', 'Uber Eats', 'Uber *Trip', 'Supermercado Dia', 'Praia hotel'].map(x => [x, c.suggestCategory(d, x, 'expense')]));
+  d.accounts = [{ id: 'a', name: 'Banco', kind: 'bank', person_id: 'self', balance_cents: 0, balance_date: '2026-01-01' }];
+  d.entries = [['Uber', 'Transporte'], ['Tia Lurdes quitanda', 'Mercado']].map(([description, category], i) => ({ id: 'h' + i, account_id: 'a', type: 'expense', description, category }));
+  assert.equal(c.suggestCategory(d, 'Uber Eats', 'expense'), 'Alimentação');   // histórico de "Uber" não vence
+  assert.equal(c.suggestCategory(d, 'Quitanda central', 'expense'), 'Mercado'); // sem palavra conhecida, usa o histórico
+  assert.deepEqual(got, { Gasolina: 'Transporte', 'Conta de gás': 'Moradia', 'Mercado Livre': 'Compras', 'Uber Eats': 'Alimentação', 'Uber *Trip': 'Transporte', 'Supermercado Dia': 'Mercado', 'Praia hotel': 'Viagem' });
+});
+test('importar fatura do cartão: compras entram na fatura, pagamento fica de fora e parcela já registrada é duplicada', () => {
+  const d = scenario();
+  const rows = c.parseCSV('date,title,amount\n2026-11-02,TV - Parcela 2/4,300.00\n2026-11-03,Uber *Trip,25.90\n2026-11-04,Uber *Trip,25.90\n2026-11-05,Pagamento recebido,-300.00');
+  assert.equal(rows[1].description, 'Uber *Trip'); // coluna "title" do CSV do Nubank
+  const plan = c.cardImportPlan(d, 'roxo', '2026-12', rows);
+  assert.deepEqual(plan.map(p => [p.checked, p.credit, Boolean(p.duplicate)]), [[false, false, true], [true, false, false], [true, false, false], [false, true, false]]);
+  const before = c.invoiceDetails(d, 'roxo', '2026-12').total;
+  d.purchases.push(...c.cardImportPurchases(d.cards[0], '2026-12', plan.filter(p => p.checked)));
+  c.validate(d);
+  assert.equal(c.invoiceDetails(d, 'roxo', '2026-12').total, before + R(51.8));
+  // Importar de novo não duplica nada.
+  assert.ok(c.cardImportPlan(d, 'roxo', '2026-12', rows).every(p => !p.checked));
+  // Banco que exporta compras com sinal negativo dá o mesmo resultado.
+  const flipped = rows.map(r => ({ ...r, amount_cents: -r.amount_cents }));
+  assert.deepEqual(c.cardImportPlan(scenario(), 'roxo', '2026-12', flipped).map(p => [p.amount_cents, p.credit]), plan.map(p => [p.amount_cents, p.credit]));
+});
 console.log(count + ' testes do cenário passaram.');

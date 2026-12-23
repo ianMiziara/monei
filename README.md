@@ -1,4 +1,4 @@
-# MONEI 2.0 — finanças da casa
+# MONEI 2.1: finanças da casa
 
 ## Abrir
 
@@ -19,9 +19,12 @@ Arquivos do formato antigo (versão 1) são convertidos sozinhos para a versão 
 primeira gravação o original fica guardado como `<nome>.formato-antigo-v1.json`.
 Se o arquivo for alterado por outra aba ou programa, a gravação será bloqueada.
 
-## Novidades da versão 2.0
+Para voltar a uma dessas cópias: Mais → Escolher arquivo ou pasta → Voltar a uma cópia anterior.
 
-Leia NOVIDADES-2.0.md.
+## Novidades
+
+- 2.1: aviso do dia mais apertado, importação de fatura do cartão, retorno a cópias anteriores. Leia NOVIDADES-2.1.md.
+- 2.0: metas, limites, divisão entre pessoas, importação de extrato. Leia NOVIDADES-2.0.md.
 
 ## Novidades da versão 1.1
 
@@ -70,3 +73,8 @@ Para executar os testes Python:
 ```
 
 Os testes JavaScript requerem Node.js: `node tests/test_json_core.mjs` e `node tests/test_scenario.mjs` (cenário completo conferido à mão; rode antes do pytest).
+
+`node tests/ui_smoke.cjs` abre o aplicativo num navegador e percorre os fluxos principais com dados
+fictícios, numa pasta temporária. Precisa do Playwright, que é opcional.
+
+Depois de editar qualquer arquivo em `static/ui/` ou `static/core.js`, rode `build_ui.py`: ele gera `static/app.js`.

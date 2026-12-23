@@ -6,7 +6,7 @@ function meter(pct, level, label) {
   track.setAttribute('role', 'meter');
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', '100');
-  track.setAttribute('aria-valuenow', String(Math.round(Math.min(100, pct))));
+  if (!isPrivate()) track.setAttribute('aria-valuenow', String(Math.round(Math.min(100, pct))));
   track.setAttribute('aria-label', label);
   return track;
 }
@@ -143,6 +143,32 @@ function copyPreviousBudgets() {
   notify(`${toCopy.length} orçamento(s) copiado(s) de ${monthText(source)}.`);
 }
 
+// Histórico da meta: ver e corrigir o que foi guardado ou retirado.
+function goalHistory(goal) {
+  const box = el('details', undefined, 'debt-payments');
+  box.append(el('summary', `Movimentos (${goal.contributions.length})`));
+  for (const c of [...goal.contributions].sort((a, b) => b.date.localeCompare(a.date))) {
+    const line = el('div', undefined, 'report-line');
+    line.append(el('span', `${dateText(c.date)} · ${c.amount_cents > 0 ? 'guardado' : 'retirado'}`), el('b', signedMoney(c.amount_cents)), button('Excluir', () => removeGoalMove(goal.id, c.id), 'text-btn danger-text'));
+    box.append(line);
+  }
+  return box;
+}
+
+async function removeGoalMove(goalId, moveId) {
+  const move = doc.goals.find(g => g.id === goalId)?.contributions.find(c => c.id === moveId);
+  if (!move || !await askConfirm(`Excluir o movimento de ${signedMoney(move.amount_cents)} em ${dateText(move.date)}?`, { title: 'Excluir movimento da meta', confirm: 'Excluir', danger: true })) return;
+  try {
+    change(() => {
+      const goal = doc.goals.find(g => g.id === goalId);
+      goal.contributions = goal.contributions.filter(c => c.id !== moveId);
+    });
+    notify('Movimento excluído. Use “Desfazer” se foi sem querer.');
+  } catch (e) {
+    notify(e.message, true);
+  }
+}
+
 function renderGoals() {
   const root = $('#goal-list');
   root.replaceChildren();
@@ -169,6 +195,7 @@ function renderGoals() {
     if (info.saved > 0) actions.append(button('Retirar', () => edit('goalmove', null, { goal_id: g.id, direction: 'out' })));
     actions.append(button('Editar', () => edit('goal', g.id)), button('Excluir', () => remove('goals', g.id), 'text-btn danger-text'));
     card.append(head, el('div', money(info.saved), 'amount'), ring, el('p', lines.join(' · ')), el('p', suggestion, 'goal-suggestion' + (info.late ? ' negative' : '')), actions);
+    if (g.contributions?.length) card.append(goalHistory(g));
     root.append(card);
   }
   const reserved = goalsReserved(doc);
