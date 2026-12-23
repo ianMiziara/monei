@@ -425,7 +425,7 @@ test('sugestão de categoria não confunde palavras parecidas', () => {
   const d = c.blank();
   const got = Object.fromEntries(['Gasolina', 'Conta de gás', 'Mercado Livre', 'Uber Eats', 'Uber *Trip', 'Supermercado Dia', 'Praia hotel'].map(x => [x, c.suggestCategory(d, x, 'expense')]));
   d.accounts = [{ id: 'a', name: 'Banco', kind: 'bank', person_id: 'self', balance_cents: 0, balance_date: '2026-01-01' }];
-  d.entries = [['Uber', 'Transporte'], ['Tia Lurdes quitanda', 'Mercado']].map(([description, category], i) => ({ id: 'h' + i, account_id: 'a', type: 'expense', description, category }));
+  d.entries = [['Uber', 'Transporte'], ['Tia Lurdes quitanda', 'Mercado']].map(([description, category], i) => ({ id: 'h' + i, account_id: 'a', type: 'expense', status: 'paid', person_id: 'self', amount_cents: R(10), date: '2026-01-05', description, category }));
   assert.equal(c.suggestCategory(d, 'Uber Eats', 'expense'), 'Alimentação');   // histórico de "Uber" não vence
   assert.equal(c.suggestCategory(d, 'Quitanda central', 'expense'), 'Mercado'); // sem palavra conhecida, usa o histórico
   assert.deepEqual(got, { Gasolina: 'Transporte', 'Conta de gás': 'Moradia', 'Mercado Livre': 'Compras', 'Uber Eats': 'Alimentação', 'Uber *Trip': 'Transporte', 'Supermercado Dia': 'Mercado', 'Praia hotel': 'Viagem' });
