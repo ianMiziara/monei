@@ -38,7 +38,7 @@ async function confirmWarnings(kind, p, original) {
     } catch {}
   }
   if (!warnings.length) return true;
-  return askConfirm(warnings.join(' ') + ' Salvar mesmo assim?', { title: '⚠️ Atenção', confirm: 'Salvar mesmo assim', cancel: 'Voltar e revisar' });
+  return askConfirm(warnings.join(' ') + ' Salvar mesmo assim?', { title: 'Atenção', confirm: 'Salvar mesmo assim', cancel: 'Voltar e revisar' });
 }
 
 $('#editor-form').onsubmit = async e => {

@@ -37,7 +37,7 @@ const THEMES = [
   ['sunset', 'Pôr do sol', 'Claro e terracota'],
   ['graphite', 'Grafite', 'Escuro e neutro'],
   ['midnight', 'Meia-noite', 'Escuro e índigo'],
-  ['system', 'Automático', 'Acompanha o sistema']
+  ['system', 'Automático', 'Segue o sistema']
 ];
 
 let uiPrefs = { density: 'compact', showChart: true, reduceMotion: false, privacyDefault: false };
@@ -46,12 +46,12 @@ try {
 } catch {}
 
 const titles = {
-  overview: 'Visão geral',
-  accounts: 'Contas e saldos',
+  overview: 'Início',
+  accounts: 'Contas',
   entries: 'Lançamentos',
   debts: 'Dívidas',
-  cards: 'Cartões e faturas',
-  people: 'Pessoas da casa',
+  cards: 'Cartões',
+  people: 'Pessoas',
   categories: 'Categorias',
   preferences: 'Configurações',
   future: 'Planejar',
@@ -69,6 +69,8 @@ const dateText = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
 const shortDate = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 const monthText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') + '/' + s.slice(2, 4);
 const monthLongText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+const dayMonth = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '').replace(' de ', ' ');
+const dayMonthLong = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' });
 const timeText = iso => {
   const d = new Date(iso);
   const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -87,6 +89,38 @@ function button(text, fn, cls = 'text-btn') {
   b.type = 'button';
   b.onclick = fn;
   return b;
+}
+
+// Menu "…" de uma linha. items: [texto, ação, classe]; itens vazios são ignorados.
+// Um só menu para a tela inteira, aberto na camada de cima: nenhuma tabela ou painel consegue cortá-lo.
+let menuTrigger = null;
+let menuScroll = 0;
+function moreMenu(name, items) {
+  const trigger = button('•••', () => {
+    const menu = $('#row-menu');
+    if (menu.matches(':popover-open')) {
+      menu.hidePopover();
+      return;
+    }
+    menu.replaceChildren(...items.filter(Boolean).map(([text, fn, cls = '']) => button(text, () => { menu.hidePopover(); fn(); }, cls)));
+    menu.showPopover();
+    menuTrigger = trigger;
+    menuScroll = scrollY;
+    trigger.setAttribute('aria-expanded', 'true');
+    const at = trigger.getBoundingClientRect(), box = menu.getBoundingClientRect();
+    menu.style.left = Math.max(8, at.right - box.width) + 'px';
+    menu.style.top = (at.bottom + box.height + 12 > innerHeight ? Math.max(8, at.top - box.height - 4) : at.bottom + 4) + 'px';
+    [...menu.children].find(b => b.getClientRects().length)?.focus();
+  }, 'more-btn');
+  trigger.setAttribute('aria-label', 'Mais ações: ' + name);
+  trigger.setAttribute('aria-haspopup', 'true');
+  return trigger;
+}
+$('#row-menu').addEventListener('toggle', e => { if (e.newState === 'closed') menuTrigger?.setAttribute('aria-expanded', 'false'); });
+window.addEventListener('scroll', () => { if ($('#row-menu').matches(':popover-open') && Math.abs(scrollY - menuScroll) > 40) $('#row-menu').hidePopover(); }, { passive: true });
+
+function cell(text, cls = '') {
+  return el('td', text, cls);
 }
 
 let notificationTimer;
@@ -129,42 +163,48 @@ function folderOnly(fullPath) {
   return fullPath ? fullPath.replace(/[\\/][^\\/]*$/, '') : '';
 }
 
-// Faixa permanente que diz, sem rodeios, onde os dados estão e quando foram salvos.
+// O estado do arquivo fica sempre à vista no menu lateral (no celular, no topo).
+// A faixa grande só aparece quando a pessoa precisa agir: sem arquivo escolhido ou falha ao salvar.
 function fileStatus() {
   const banner = $('#data-banner');
-  if (!banner) return;
-  banner.replaceChildren();
-  const text = el('div', undefined, 'banner-text');
-  const actions = el('div', undefined, 'banner-actions');
   const name = fileNameOnly(path);
-  if (saveError) {
-    banner.className = 'data-banner error';
-    text.append(el('b', `⚠️ Não foi possível salvar no arquivo ${name}.`), el('small', saveError + ' Por enquanto suas alterações estão só neste navegador.'));
-    actions.append(button('Tentar de novo', () => saveDisk().catch(() => {}), 'primary'), button('Baixar uma cópia', download, 'quiet'));
-  } else if (path && (saving || dirty())) {
-    banner.className = 'data-banner busy';
-    text.append(el('b', `Salvando no arquivo ${name}…`), el('small', folderOnly(path)));
-  } else if (path) {
-    banner.className = 'data-banner ok';
-    text.append(
-      el('b', `✓ Salvo no arquivo ${name}${lastSavedAt ? ' ' + timeText(lastSavedAt) : ''}`),
-      el('small', `${folderOnly(path)} · uma cópia datada fica em ${lastBackupDir ? fileNameOnly(lastBackupDir) : 'MONEI-backups'} a cada salvamento`)
-    );
-    actions.append(button('Trocar arquivo', openStorage, 'quiet'));
-  } else {
-    banner.className = 'data-banner warn';
-    text.append(
-      el('b', '⚠️ Só neste navegador — se limpar o navegador, perde tudo.'),
-      el('small', (lastDownloadAt ? `Última cópia baixada ${timeText(lastDownloadAt)} (não atualiza sozinha). ` : '') +
-        (recoveryAvailable ? 'Salve num arquivo do seu PC para guardar de verdade.' : 'O navegador também não conseguiu guardar. Salve num arquivo agora.'))
-    );
-    actions.append(button('Salvar em arquivo', openStorage, 'primary'));
+  const state = saveError ? 'error' : !path ? 'warn' : saving || dirty() ? 'busy' : 'ok';
+  const when = lastSavedAt ? ' ' + timeText(lastSavedAt) : '';
+  const [title, detail, short] = {
+    error: ['Falha ao salvar', name, 'Não salvou'],
+    warn: ['Só neste navegador', 'Escolha um arquivo para guardar', 'Sem arquivo'],
+    busy: ['Salvando…', name, 'Salvando…'],
+    ok: ['Salvo' + when, name, 'Salvo' + (when.startsWith(' às') ? when : '')]
+  }[state];
+  for (const box of $$('[data-save-state]')) {
+    box.className = 'save-state ' + state;
+    box.title = path;
+    box.replaceChildren(el('b', title), document.createTextNode(detail));
   }
-  banner.append(text, actions);
-  $('#save-btn').textContent = path ? 'Salvar' : 'Salvar em arquivo';
+  $('[data-save-short]').textContent = short;
+  document.documentElement.dataset.saved = state;
+
+  banner.className = 'data-banner ' + state;
+  banner.replaceChildren();
+  if (state === 'error' || state === 'warn') {
+    const text = el('div');
+    const actions = el('div', undefined, 'banner-actions');
+    if (saveError) {
+      text.append(el('b', `Não foi possível salvar no arquivo ${name}.`), el('small', saveError + ' Por enquanto suas alterações estão só neste navegador.'));
+      actions.append(button('Tentar de novo', () => saveDisk().catch(() => {}), 'primary'), button('Baixar uma cópia', download, 'quiet'));
+    } else {
+      text.append(
+        el('b', 'Seus dados estão só neste navegador. Se limpar o navegador, perde tudo.'),
+        el('small', (lastDownloadAt ? `Última cópia baixada ${timeText(lastDownloadAt)} (não atualiza sozinha). ` : '') +
+          (recoveryAvailable ? 'Salve num arquivo do seu PC para guardar de verdade.' : 'O navegador também não conseguiu guardar. Salve num arquivo agora.'))
+      );
+      actions.append(button('Salvar em arquivo', openStorage, 'primary'));
+    }
+    banner.append(text, actions);
+  }
+  $('#save-btn').textContent = path ? 'Salvar agora' : 'Salvar em arquivo';
   $('#undo-btn').disabled = !undo.length;
-  const note = $('#preferences-file-note');
-  if (note) note.textContent = path ? `Salvando em ${path}. Cópias datadas em MONEI-backups, na mesma pasta.` : 'Ainda não há arquivo escolhido: os dados estão só neste navegador.';
+  $('#preferences-file-note').textContent = path ? `Salvando em ${path}. A cada salvamento, uma cópia datada fica em ${lastBackupDir ? fileNameOnly(lastBackupDir) : 'MONEI-backups'}, na mesma pasta.` : 'Ainda não há arquivo escolhido: os dados estão só neste navegador.';
 }
 
 function change(fn) {
@@ -346,11 +386,13 @@ function download() {
 function view(name, remember = true) {
   const changed = $('#' + name).hidden;
   $$('.view').forEach(e => e.hidden = e.id !== name);
+  document.body.dataset.view = name;
+  $('#more-tab').classList.toggle('selected', !['overview', 'entries', 'cards'].includes(name));
   $$('nav [data-view]').forEach(e => {
     e.classList.toggle('selected', e.dataset.view === name);
     e.setAttribute('aria-current', e.dataset.view === name ? 'page' : 'false');
   });
-  $('#page-title').textContent = titles[name];
+  $('#page-title').textContent = name === 'overview' ? 'Dinheiro livre hoje, ' + dayMonthLong(today()) : titles[name];
   $('#page-title').focus({ preventScroll: true });
   if (changed) window.scrollTo(0, 0);
   if (remember && viewFromAddress() !== name) history.pushState(null, '', '#/' + SLUGS[name]);
@@ -382,7 +424,7 @@ function start(data, newPath = '', etag = null) {
 function accountName(id) {
   const a = doc.accounts.find(a => a.id === id);
   const c = doc.cards.find(c => c.id === id);
-  return a ? a.name + (doc.people.length > 1 ? ' · ' + a.owner : '') : c ? c.name : 'Escolha uma conta ao pagar';
+  return a ? a.name + (doc.people.length > 1 ? ' (' + a.owner + ')' : '') : c ? c.name : 'Escolha uma conta ao pagar';
 }
 
 function applyMonthStep(input, delta) {
@@ -391,10 +433,14 @@ function applyMonthStep(input, delta) {
   input.dispatchEvent(new Event('change'));
 }
 
+function privacyLabel(hidden) {
+  $('#privacy-toggle').firstChild.textContent = hidden ? 'Mostrar' : 'Ocultar';
+}
+
 function setPrivacyMode(hidden) {
   setPrivacy(hidden);
   document.documentElement.classList.toggle('privacy', hidden);
-  $('#privacy-toggle').textContent = hidden ? 'Mostrar valores' : 'Ocultar valores';
+  privacyLabel(hidden);
   $('#privacy-toggle').setAttribute('aria-pressed', String(hidden));
   render();
 }

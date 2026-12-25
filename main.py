@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 ROOT = Path(__file__).resolve().parent
-app = FastAPI(title='MONEI — Finanças da casa', version='2.1.0')
+app = FastAPI(title='MONEI — Finanças da casa', version='2.2.0')
 SAVE_LOCK = threading.Lock()
 MAX_BYTES = 25_000_000
 
@@ -31,7 +31,7 @@ async def local_requests(request: Request, call_next):
 
 @app.get('/api/version')
 def version():
-    return {'app': 'personal-finance-json', 'version': '2.1.0', 'edition': 'restructured', 'format_version': 2}
+    return {'app': 'personal-finance-json', 'version': '2.2.0', 'edition': 'restructured', 'format_version': 2}
 
 def _candidate_roots():
     home = Path.home()
@@ -152,9 +152,15 @@ def index():
 
 @app.get('/static/{name}')
 def static(name: str):
-    if name not in ('app.js','core.js','style.css','redesign.css','v2.css'):
+    if name not in ('app.js', 'core.js', 'style.css'):
         raise HTTPException(404)
     return FileResponse(ROOT / 'static' / name)
+
+@app.get('/static/fonts/{name}')
+def font(name: str):
+    if name not in ('schibsted-grotesk-latin.woff2', 'schibsted-grotesk-latin-ext.woff2'):
+        raise HTTPException(404)
+    return FileResponse(ROOT / 'static' / 'fonts' / name, media_type='font/woff2')
 
 
 from app.json_validation import validate as validate_document

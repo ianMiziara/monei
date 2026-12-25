@@ -53,7 +53,7 @@ function showStatement(targetId, month) {
   const label = el('label', 'De onde é esse arquivo?');
   const select = el('select');
   select.id = 'statement-target';
-  for (const [title, options] of [['Extrato da conta', doc.accounts.map(a => [a.name + (doc.people.length > 1 ? ' · ' + a.owner : ''), a.id])], ['Fatura do cartão', doc.cards.map(c => [cardLabel(doc, c), c.id])]]) {
+  for (const [title, options] of [['Extrato da conta', doc.accounts.map(a => [a.name + (doc.people.length > 1 ? ' (' + a.owner + ')' : ''), a.id])], ['Fatura do cartão', doc.cards.map(c => [cardLabel(doc, c), c.id])]]) {
     if (!options.length) continue;
     const group = document.createElement('optgroup');
     group.label = title;
@@ -79,11 +79,12 @@ function showStatement(targetId, month) {
   top.append(el('p', `${statementName}: ${statementRows.length} lançamento(s) encontrados. Confira a categoria sugerida. Possíveis duplicados vêm desmarcados.`, 'note'));
   body.append(top);
 
-  const wrap = el('div', undefined, 'table-wrap statement-table');
-  const table = el('table');
-  const head = el('tr');
-  for (const h of ['', 'Data', 'Descrição', 'Valor', 'Categoria', 'Situação']) head.append(el('th', h));
-  table.append(head);
+  const wrap = el('div', undefined, 'statement-table');
+  const table = el('table', undefined, 'stack');
+  const head = el('thead'), headRow = el('tr'), rows = el('tbody');
+  for (const [h, cls] of [[''], ['Data'], ['Descrição'], ['Valor', 'num'], ['Categoria'], ['Situação']]) headRow.append(el('th', h, cls));
+  head.append(headRow);
+  table.append(head, rows);
   const controls = [];
   const plan = card ? cardImportPlan(doc, card.id, month, statementRows) : importPlan(doc, account.id, statementRows);
   for (const item of plan) {
@@ -99,15 +100,16 @@ function showStatement(targetId, month) {
     for (const [v, t] of categoryOptions(type)) cat.append(new Option(t, v));
     cat.value = item.category;
     const status = credit ? 'Pagamento ou estorno: não é compra, fica de fora'
-      : before ? `Antes do saldo inicial (${dateText(account.balance_date)}) — já está no saldo`
+      : before ? `Antes do saldo inicial (${dateText(account.balance_date)}): já está no saldo`
       : duplicate ? `Possível duplicado: “${duplicate.description}” em ${dateText(duplicate.date)} já está no MONEI`
       : repeatedInFile ? 'Repetido no próprio arquivo (marque se forem mesmo dois gastos)' : 'Novo';
     const checkCell = el('td');
     checkCell.append(check);
-    const catCell = el('td');
+    cat.setAttribute('aria-label', 'Categoria de ' + row.description);
+    const catCell = cell(undefined, 'c-cat');
     catCell.append(cat);
-    tr.append(checkCell, el('td', dateText(row.date)), el('td', row.description), el('td', signedMoney(card ? (credit ? 1 : -1) * item.amount_cents : row.amount_cents), type === 'income' || credit ? 'amount-pos' : 'amount-neg'), catCell, el('td', status, duplicate || repeatedInFile || before || credit ? 'warn-text' : 'note-inline'));
-    table.append(tr);
+    tr.append(checkCell, cell(dateText(row.date), 'c-date'), cell(row.description, 'c-main'), cell(signedMoney(card ? (credit ? 1 : -1) * item.amount_cents : row.amount_cents), 'num c-val strong ' + (type === 'income' || credit ? 'amount-pos' : '')), catCell, cell(status, 'c-wide ' + (duplicate || repeatedInFile || before || credit ? 'amber-text' : 'note-inline')));
+    rows.append(tr);
     controls.push({ item, check, cat });
   }
   wrap.append(table);

@@ -7,15 +7,17 @@ for (const id of ['editor', 'settings']) {
 
 $('#editor-close').onclick = $('#editor-cancel').onclick = () => closeForm($('#editor'));
 $$('[data-view]').forEach(b => b.addEventListener('click', () => view(b.dataset.view)));
-$('[data-filter-planned]').addEventListener('click', () => {
-  $('#entries-month').value = '';
-  $('#status-filter').value = 'planned';
-  entriesPage = 0;
-  renderEntries();
-});
+// Celular: as telas que não cabem na barra de baixo ficam em "Mais".
+const sheet = $('#nav-sheet');
+$('#more-tab').onclick = () => sheet.showModal();
+sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('button')) sheet.close(); });
+$('#filter-toggle').onclick = () => {
+  const open = $('#entry-filters').classList.toggle('open');
+  $('#filter-toggle').setAttribute('aria-expanded', String(open));
+};
 $$('[data-new]').forEach(b => b.onclick = () => b.dataset.new === 'entry-planned' ? edit('entry', null, { status: 'planned', date: addDays(today(), 7) }) : edit(b.dataset.new));
 
-// Barra superior: no máximo 3 ações de arquivo visíveis (Salvar, Abrir, Mais).
+// Menu Arquivo
 $('#save-btn').onclick = () => path ? saveDisk().catch(() => {}) : openStorage();
 $('#import-btn').onclick = () => $('#file-input').click();
 const menu = $('#more-menu');
@@ -177,7 +179,7 @@ $$('[data-entries-period]').forEach(btn => {
   };
 });
 $('#entries-clear-filters').onclick = () => {
-  for (const id of ['entries-month', 'category-filter', 'entries-account-filter', 'entries-type-filter', 'status-filter', 'person-filter', 'search']) $('#' + id).value = '';
+  for (const id of ['category-filter', 'entries-account-filter', 'entries-type-filter', 'status-filter', 'person-filter', 'search']) $('#' + id).value = '';
   entriesPage = 0;
   renderEntries();
 };
@@ -268,8 +270,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
 $('#forecast-date').value = today().slice(0, 4) + '-12-31';
 if ($('#forecast-date').value <= today()) $('#forecast-date').value = addMonths(today(), 3);
 $('#forecast-date').min = today();
-if (uiPrefs.privacyDefault) setPrivacy(true), document.documentElement.classList.add('privacy'), $('#privacy-toggle').textContent = 'Mostrar valores', $('#privacy-toggle').setAttribute('aria-pressed', 'true');
+if (uiPrefs.privacyDefault) setPrivacy(true), document.documentElement.classList.add('privacy'), privacyLabel(true), $('#privacy-toggle').setAttribute('aria-pressed', 'true');
 render();
 window.addEventListener('popstate', () => { const name = viewFromAddress(); if (name) view(name, false); });
-if (viewFromAddress()) view(viewFromAddress(), false);
+view(viewFromAddress() || 'overview', false);
 openWhereLeft();

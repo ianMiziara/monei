@@ -39,7 +39,7 @@ async function waitForServer() {
     page.on('pageerror', e => errors.push(e.message));
     const field = name => page.locator(`#fields [name=${name}]`);
     const save = () => page.click('#editor-save');
-    const saved = () => page.waitForSelector('.data-banner.ok');
+    const saved = () => page.waitForSelector('html[data-saved=ok]');
     const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
     await step('primeiro uso: conta, pular cartão e lançamento, salvar em arquivo', async () => {
@@ -49,7 +49,7 @@ async function waitForServer() {
       await field('name').fill('Banco Teste');
       await field('balance').fill('1000,00');
       await save();
-      await page.click('text=Não uso cartão / pular');
+      await page.click('text=Não uso cartão');
       await page.click('#onboarding >> text=Pular');
       await page.click('text=Salvar num arquivo do PC');
       await page.fill('#save-path', file);
@@ -69,7 +69,7 @@ async function waitForServer() {
         assert.equal(await field('status').inputValue(), 'planned');
         await save();
       }
-      assert.match(await page.textContent('#cash-outlook'), /Vai faltar dinheiro em/);
+      assert.match(await page.textContent('#cash-outlook'), /Vai faltar dinheiro\. O pior dia é/);
       assert.match((await page.textContent('#cash-outlook')).replace(/\s/g, ' '), /-R\$ 500,00/);
     });
 
@@ -97,7 +97,7 @@ async function waitForServer() {
       assert.match(await page.textContent('#statement-body .primary'), /Importar 2 compra/);
       await page.click('#statement-body .primary');
       assert.match(await page.textContent('#card-invoice-detail'), /192,90/);
-      await page.waitForFunction(() => document.querySelector('.data-banner.ok'));
+      await saved();
       assert.deepEqual(onDisk().purchases.map(p => p.category), ['Alimentação', 'Transporte']);
     });
 
@@ -111,7 +111,38 @@ async function waitForServer() {
       await page.click('.goal-card summary');
       await page.click('.goal-card .debt-payments >> text=Excluir');
       await page.click('#confirmation .danger');
-      assert.match((await page.textContent('.goal-card .amount')).replace(/\s/g, ' '), /R\$ 0,00/);
+      await page.waitForFunction(() => /R\$\s0,00/.test(document.querySelector('.goal-card .amount').textContent), null, { timeout: 5000 });
+    });
+
+    await step('linha do mês: setas mostram o dia e o menor ponto fica marcado', async () => {
+      await page.click('nav [data-view=overview]');
+      assert.match(await page.textContent('#day-line .low'), /Menor ponto/);
+      await page.focus('#day-line svg');
+      for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+      assert.match(await page.textContent('.day-tip'), /Aluguel/);
+    });
+
+    await step('nenhuma tela passa da largura, no computador, no tablet e no celular', async () => {
+      const views = await page.$$eval('.view', list => list.map(v => v.id));
+      for (const width of [1366, 1024, 768, 390, 360]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const name of views) {
+          await page.evaluate(v => document.querySelector(`nav [data-view=${v}]`).click(), name);
+          const extra = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          assert.ok(extra <= 0, `${name} em ${width}px passa ${extra}px da tela`);
+        }
+      }
+    });
+
+    await step('celular: menu Mais, menu da linha e novo lançamento', async () => {
+      await page.click('#more-tab');
+      await page.click('#nav-sheet [data-view=accounts]');
+      assert.equal(await page.isVisible('#accounts'), true);
+      await page.click('#account-list .more-btn');
+      await page.click('#row-menu >> text=Lançar saída');
+      assert.equal(await page.isVisible('#editor'), true);
+      await page.click('#editor-cancel');
+      await page.setViewportSize({ width: 1366, height: 800 });
     });
 
     await step('voltar a uma cópia anterior e desfazer', async () => {

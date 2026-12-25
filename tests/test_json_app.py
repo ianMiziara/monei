@@ -45,7 +45,7 @@ def test_browser_script_has_no_module_dependency():
     assert "from './core.js'" not in js
     assert js.startswith('(()=>{')
     with TestClient(app) as client:
-        assert client.get('/api/version').json()['version']=='2.1.0'
+        assert client.get('/api/version').json()['version']=='2.2.0'
 
 def test_stale_tab_cannot_overwrite(tmp_path):
     target=tmp_path/'shared.json'
@@ -88,7 +88,9 @@ def test_broken_reference_is_rejected(tmp_path):
 
 def test_new_design_is_served():
     with TestClient(app) as client:
-        assert client.get('/static/redesign.css').status_code==200
+        assert client.get('/static/style.css').status_code==200
+        assert client.get('/static/fonts/schibsted-grotesk-latin.woff2').headers['content-type']=='font/woff2'
+        assert client.get('/static/fonts/LICENSE.txt').status_code==404
 
 def test_storage_browse_and_open_file(tmp_path):
     target = tmp_path / 'casa.json'

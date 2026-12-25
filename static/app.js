@@ -439,7 +439,7 @@ const THEMES = [
   ['sunset', 'Pôr do sol', 'Claro e terracota'],
   ['graphite', 'Grafite', 'Escuro e neutro'],
   ['midnight', 'Meia-noite', 'Escuro e índigo'],
-  ['system', 'Automático', 'Acompanha o sistema']
+  ['system', 'Automático', 'Segue o sistema']
 ];
 
 let uiPrefs = { density: 'compact', showChart: true, reduceMotion: false, privacyDefault: false };
@@ -448,12 +448,12 @@ try {
 } catch {}
 
 const titles = {
-  overview: 'Visão geral',
-  accounts: 'Contas e saldos',
+  overview: 'Início',
+  accounts: 'Contas',
   entries: 'Lançamentos',
   debts: 'Dívidas',
-  cards: 'Cartões e faturas',
-  people: 'Pessoas da casa',
+  cards: 'Cartões',
+  people: 'Pessoas',
   categories: 'Categorias',
   preferences: 'Configurações',
   future: 'Planejar',
@@ -471,6 +471,8 @@ const dateText = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR');
 const shortDate = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 const monthText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') + '/' + s.slice(2, 4);
 const monthLongText = s => new Date(s + '-01T12:00:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+const dayMonth = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '').replace(' de ', ' ');
+const dayMonthLong = s => new Date(s + 'T12:00:00').toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' });
 const timeText = iso => {
   const d = new Date(iso);
   const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -489,6 +491,38 @@ function button(text, fn, cls = 'text-btn') {
   b.type = 'button';
   b.onclick = fn;
   return b;
+}
+
+// Menu "…" de uma linha. items: [texto, ação, classe]; itens vazios são ignorados.
+// Um só menu para a tela inteira, aberto na camada de cima: nenhuma tabela ou painel consegue cortá-lo.
+let menuTrigger = null;
+let menuScroll = 0;
+function moreMenu(name, items) {
+  const trigger = button('•••', () => {
+    const menu = $('#row-menu');
+    if (menu.matches(':popover-open')) {
+      menu.hidePopover();
+      return;
+    }
+    menu.replaceChildren(...items.filter(Boolean).map(([text, fn, cls = '']) => button(text, () => { menu.hidePopover(); fn(); }, cls)));
+    menu.showPopover();
+    menuTrigger = trigger;
+    menuScroll = scrollY;
+    trigger.setAttribute('aria-expanded', 'true');
+    const at = trigger.getBoundingClientRect(), box = menu.getBoundingClientRect();
+    menu.style.left = Math.max(8, at.right - box.width) + 'px';
+    menu.style.top = (at.bottom + box.height + 12 > innerHeight ? Math.max(8, at.top - box.height - 4) : at.bottom + 4) + 'px';
+    [...menu.children].find(b => b.getClientRects().length)?.focus();
+  }, 'more-btn');
+  trigger.setAttribute('aria-label', 'Mais ações: ' + name);
+  trigger.setAttribute('aria-haspopup', 'true');
+  return trigger;
+}
+$('#row-menu').addEventListener('toggle', e => { if (e.newState === 'closed') menuTrigger?.setAttribute('aria-expanded', 'false'); });
+window.addEventListener('scroll', () => { if ($('#row-menu').matches(':popover-open') && Math.abs(scrollY - menuScroll) > 40) $('#row-menu').hidePopover(); }, { passive: true });
+
+function cell(text, cls = '') {
+  return el('td', text, cls);
 }
 
 let notificationTimer;
@@ -531,42 +565,48 @@ function folderOnly(fullPath) {
   return fullPath ? fullPath.replace(/[\\/][^\\/]*$/, '') : '';
 }
 
-// Faixa permanente que diz, sem rodeios, onde os dados estão e quando foram salvos.
+// O estado do arquivo fica sempre à vista no menu lateral (no celular, no topo).
+// A faixa grande só aparece quando a pessoa precisa agir: sem arquivo escolhido ou falha ao salvar.
 function fileStatus() {
   const banner = $('#data-banner');
-  if (!banner) return;
-  banner.replaceChildren();
-  const text = el('div', undefined, 'banner-text');
-  const actions = el('div', undefined, 'banner-actions');
   const name = fileNameOnly(path);
-  if (saveError) {
-    banner.className = 'data-banner error';
-    text.append(el('b', `⚠️ Não foi possível salvar no arquivo ${name}.`), el('small', saveError + ' Por enquanto suas alterações estão só neste navegador.'));
-    actions.append(button('Tentar de novo', () => saveDisk().catch(() => {}), 'primary'), button('Baixar uma cópia', download, 'quiet'));
-  } else if (path && (saving || dirty())) {
-    banner.className = 'data-banner busy';
-    text.append(el('b', `Salvando no arquivo ${name}…`), el('small', folderOnly(path)));
-  } else if (path) {
-    banner.className = 'data-banner ok';
-    text.append(
-      el('b', `✓ Salvo no arquivo ${name}${lastSavedAt ? ' ' + timeText(lastSavedAt) : ''}`),
-      el('small', `${folderOnly(path)} · uma cópia datada fica em ${lastBackupDir ? fileNameOnly(lastBackupDir) : 'MONEI-backups'} a cada salvamento`)
-    );
-    actions.append(button('Trocar arquivo', openStorage, 'quiet'));
-  } else {
-    banner.className = 'data-banner warn';
-    text.append(
-      el('b', '⚠️ Só neste navegador — se limpar o navegador, perde tudo.'),
-      el('small', (lastDownloadAt ? `Última cópia baixada ${timeText(lastDownloadAt)} (não atualiza sozinha). ` : '') +
-        (recoveryAvailable ? 'Salve num arquivo do seu PC para guardar de verdade.' : 'O navegador também não conseguiu guardar. Salve num arquivo agora.'))
-    );
-    actions.append(button('Salvar em arquivo', openStorage, 'primary'));
+  const state = saveError ? 'error' : !path ? 'warn' : saving || dirty() ? 'busy' : 'ok';
+  const when = lastSavedAt ? ' ' + timeText(lastSavedAt) : '';
+  const [title, detail, short] = {
+    error: ['Falha ao salvar', name, 'Não salvou'],
+    warn: ['Só neste navegador', 'Escolha um arquivo para guardar', 'Sem arquivo'],
+    busy: ['Salvando…', name, 'Salvando…'],
+    ok: ['Salvo' + when, name, 'Salvo' + (when.startsWith(' às') ? when : '')]
+  }[state];
+  for (const box of $$('[data-save-state]')) {
+    box.className = 'save-state ' + state;
+    box.title = path;
+    box.replaceChildren(el('b', title), document.createTextNode(detail));
   }
-  banner.append(text, actions);
-  $('#save-btn').textContent = path ? 'Salvar' : 'Salvar em arquivo';
+  $('[data-save-short]').textContent = short;
+  document.documentElement.dataset.saved = state;
+
+  banner.className = 'data-banner ' + state;
+  banner.replaceChildren();
+  if (state === 'error' || state === 'warn') {
+    const text = el('div');
+    const actions = el('div', undefined, 'banner-actions');
+    if (saveError) {
+      text.append(el('b', `Não foi possível salvar no arquivo ${name}.`), el('small', saveError + ' Por enquanto suas alterações estão só neste navegador.'));
+      actions.append(button('Tentar de novo', () => saveDisk().catch(() => {}), 'primary'), button('Baixar uma cópia', download, 'quiet'));
+    } else {
+      text.append(
+        el('b', 'Seus dados estão só neste navegador. Se limpar o navegador, perde tudo.'),
+        el('small', (lastDownloadAt ? `Última cópia baixada ${timeText(lastDownloadAt)} (não atualiza sozinha). ` : '') +
+          (recoveryAvailable ? 'Salve num arquivo do seu PC para guardar de verdade.' : 'O navegador também não conseguiu guardar. Salve num arquivo agora.'))
+      );
+      actions.append(button('Salvar em arquivo', openStorage, 'primary'));
+    }
+    banner.append(text, actions);
+  }
+  $('#save-btn').textContent = path ? 'Salvar agora' : 'Salvar em arquivo';
   $('#undo-btn').disabled = !undo.length;
-  const note = $('#preferences-file-note');
-  if (note) note.textContent = path ? `Salvando em ${path}. Cópias datadas em MONEI-backups, na mesma pasta.` : 'Ainda não há arquivo escolhido: os dados estão só neste navegador.';
+  $('#preferences-file-note').textContent = path ? `Salvando em ${path}. A cada salvamento, uma cópia datada fica em ${lastBackupDir ? fileNameOnly(lastBackupDir) : 'MONEI-backups'}, na mesma pasta.` : 'Ainda não há arquivo escolhido: os dados estão só neste navegador.';
 }
 
 function change(fn) {
@@ -748,11 +788,13 @@ function download() {
 function view(name, remember = true) {
   const changed = $('#' + name).hidden;
   $$('.view').forEach(e => e.hidden = e.id !== name);
+  document.body.dataset.view = name;
+  $('#more-tab').classList.toggle('selected', !['overview', 'entries', 'cards'].includes(name));
   $$('nav [data-view]').forEach(e => {
     e.classList.toggle('selected', e.dataset.view === name);
     e.setAttribute('aria-current', e.dataset.view === name ? 'page' : 'false');
   });
-  $('#page-title').textContent = titles[name];
+  $('#page-title').textContent = name === 'overview' ? 'Dinheiro livre hoje, ' + dayMonthLong(today()) : titles[name];
   $('#page-title').focus({ preventScroll: true });
   if (changed) window.scrollTo(0, 0);
   if (remember && viewFromAddress() !== name) history.pushState(null, '', '#/' + SLUGS[name]);
@@ -784,7 +826,7 @@ function start(data, newPath = '', etag = null) {
 function accountName(id) {
   const a = doc.accounts.find(a => a.id === id);
   const c = doc.cards.find(c => c.id === id);
-  return a ? a.name + (doc.people.length > 1 ? ' · ' + a.owner : '') : c ? c.name : 'Escolha uma conta ao pagar';
+  return a ? a.name + (doc.people.length > 1 ? ' (' + a.owner + ')' : '') : c ? c.name : 'Escolha uma conta ao pagar';
 }
 
 function applyMonthStep(input, delta) {
@@ -793,10 +835,14 @@ function applyMonthStep(input, delta) {
   input.dispatchEvent(new Event('change'));
 }
 
+function privacyLabel(hidden) {
+  $('#privacy-toggle').firstChild.textContent = hidden ? 'Mostrar' : 'Ocultar';
+}
+
 function setPrivacyMode(hidden) {
   setPrivacy(hidden);
   document.documentElement.classList.toggle('privacy', hidden);
-  $('#privacy-toggle').textContent = hidden ? 'Mostrar valores' : 'Ocultar valores';
+  privacyLabel(hidden);
   $('#privacy-toggle').setAttribute('aria-pressed', String(hidden));
   render();
 }
@@ -913,7 +959,7 @@ function accountOptions(cashOnly = false, optional = false, placeholder = '') {
     ['', placeholder || (optional ? 'Escolher só na hora de pagar' : cashOnly ? 'Escolha a conta ou o dinheiro vivo' : 'Escolha a conta')],
     ...doc.accounts
       .filter(a => !cashOnly || a.kind !== 'benefit')
-      .map(a => [a.id, `${a.name}${doc.people.length > 1 ? ' · ' + a.owner : ''} · ${money(balance(doc, a))}${a.kind === 'benefit' ? ' (VR)' : a.kind === 'cash' ? ' (dinheiro vivo)' : ''}`])
+      .map(a => [a.id, `${a.name}${doc.people.length > 1 ? ' (' + a.owner + ')' : ''}: ${money(balance(doc, a))}${a.kind === 'benefit' ? ' (VR)' : a.kind === 'cash' ? ' (dinheiro vivo)' : ''}`])
   ];
 }
 
@@ -999,10 +1045,10 @@ function noteAndTags(p) {
 function renderModeTabs(activeTab, p) {
   const bar = el('div', undefined, 'mode-tabs full');
   const tabs = [
-    ['expense', '− Saída'],
-    ['income', '+ Entrada'],
-    ['purchase', '▰ Cartão'],
-    ['transfer', '⇄ Transferência']
+    ['expense', 'Saída'],
+    ['income', 'Entrada'],
+    ['purchase', 'Cartão'],
+    ['transfer', 'Transferir']
   ];
   for (const [mode, label] of tabs) {
     const btn = button(label, () => {
@@ -1207,15 +1253,15 @@ function buildEditor(kind, id = null, defaults = {}, openModal = true) {
         const first = parts[0].invoice_month;
         const cardInfo = c ? ` Fatura de ${monthText(first)}: fecha ${shortDate(closingDate(c, first))}, vence ${shortDate(dueDate(c, first))}.` : '';
         const list = parts.length <= 4
-          ? parts.map(x => `${x.installment}/${x.installments}: ${money(x.amount_cents)} em ${monthText(x.invoice_month)}`).join(' · ')
-          : `${parts.length}x de ${money(parts[0].amount_cents)} · de ${monthText(parts[0].invoice_month)} até ${monthText(parts[parts.length - 1].invoice_month)}`;
+          ? parts.map(x => `${x.installment}/${x.installments}: ${money(x.amount_cents)} em ${monthText(x.invoice_month)}`).join(', ')
+          : `${parts.length}x de ${money(parts[0].amount_cents)}, de ${monthText(parts[0].invoice_month)} até ${monthText(parts[parts.length - 1].invoice_month)}`;
         let limitText = '';
         if (c?.limit_cents) {
           const usage = cardUsage(doc, c, total - (editing.original && editing.original.card_id === c.id ? editing.original.amount_cents : 0));
-          limitText = usage.level === 'over' ? ` ⚠️ Com essa compra o cartão passa do limite (${Math.round(usage.pct)}% usado).` : ` Limite usado depois da compra: ${Math.round(usage.pct)}%.`;
+          limitText = usage.level === 'over' ? ` Atenção: com essa compra o cartão passa do limite (${Math.round(usage.pct)}% usado).` : ` Limite usado depois da compra: ${Math.round(usage.pct)}%.`;
         }
         preview.textContent = `${list}.${cardInfo} Não sai dinheiro da conta agora: entra nas faturas.${limitText}`;
-        preview.classList.toggle('warn-text', limitText.includes('⚠️'));
+        preview.classList.toggle('warn-text', limitText.includes('Atenção'));
       } catch {
         preview.textContent = 'Informe valor total, cartão e primeira fatura. Ex.: R$ 1.000,00 em 4 parcelas de R$ 250,00.';
       }
@@ -1616,11 +1662,11 @@ async function browseFolder(dirPath = '') {
     browseEl.replaceChildren();
     const head = el('div', undefined, 'storage-browser-head');
     head.append(el('small', 'Pasta atual: ' + data.dir));
-    if (data.parent) head.append(button('⬆ Subir pasta', () => browseFolder(data.parent), 'text-btn'));
+    if (data.parent) head.append(button('Subir uma pasta', () => browseFolder(data.parent), 'text-btn'));
     browseEl.append(head);
     const grid = el('div', undefined, 'storage-chips');
-    for (const d of data.dirs.slice(0, 24)) grid.append(button('📁 ' + d.name, () => browseFolder(d.path), 'quiet'));
-    for (const f of data.files.slice(0, 24)) grid.append(button('📄 ' + f.name, () => { $('#save-path').value = f.path; notify('Selecionado: ' + f.name + '.'); }, 'quiet'));
+    for (const d of data.dirs.slice(0, 24)) grid.append(button(d.name + ' ›', () => browseFolder(d.path), 'quiet'));
+    for (const f of data.files.slice(0, 24)) grid.append(button(f.name, () => { $('#save-path').value = f.path; notify('Selecionado: ' + f.name + '.'); }, 'quiet'));
     if (!data.dirs.length && !data.files.length) grid.append(el('span', 'Pasta vazia.', 'note'));
     browseEl.append(grid);
     browseEl.append(button('Usar esta pasta (arquivo financas-da-casa.json)', () => {
@@ -1706,7 +1752,7 @@ async function confirmWarnings(kind, p, original) {
     } catch {}
   }
   if (!warnings.length) return true;
-  return askConfirm(warnings.join(' ') + ' Salvar mesmo assim?', { title: '⚠️ Atenção', confirm: 'Salvar mesmo assim', cancel: 'Voltar e revisar' });
+  return askConfirm(warnings.join(' ') + ' Salvar mesmo assim?', { title: 'Atenção', confirm: 'Salvar mesmo assim', cancel: 'Voltar e revisar' });
 }
 
 $('#editor-form').onsubmit = async e => {
@@ -1851,15 +1897,15 @@ $('#editor-form').onsubmit = async e => {
   }
 };
 
-function metric(title, value, note, hero = false, compareNote = '', signed = false) {
-  const card = el('div', undefined, 'metric' + (hero ? ' hero' : ''));
-  const shown = typeof value === 'string' ? value : signed ? signedMoney(value) : money(value);
-  card.append(
+function metric(title, value, note, compareNote = '', signed = false) {
+  const box = el('div', undefined, 'metric');
+  box.append(
     el('span', title, 'label'),
-    el('strong', shown, typeof value === 'number' && !hero && value < 0 ? 'negative' : ''),
-    el('small', compareNote ? `${note} · ${compareNote}` : note)
+    el('strong', signed ? signedMoney(value) : money(value), value < 0 && !signed ? 'negative' : ''),
+    el('small', note)
   );
-  return card;
+  if (compareNote) box.append(el('small', compareNote));
+  return box;
 }
 
 const COMPACT = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', notation: 'compact', maximumFractionDigits: 1 });
@@ -1867,32 +1913,33 @@ function compactMoney(n) {
   return isPrivate() ? '••••' : (n < 0 ? '−' : '') + COMPACT.format(Math.abs(n) / 100);
 }
 
-function hiddenChart(container) {
-  container.replaceChildren(el('p', 'Gráfico oculto enquanto os valores estão ocultos. Clique em “Mostrar valores” no topo para ver.', 'note chart-hidden'));
+// Sem o "R$": o eixo já diz que é dinheiro, e o rótulo cabe na barra do celular.
+function compactNumber(n) {
+  return compactMoney(n).replace(/R\$\s*/, '');
 }
 
-function drawCategories(container, data, type = 'expense') {
-  const rows = type === 'income' ? data.incomeCategories : data.categories;
-  const totalValue = type === 'income' ? data.income : data.expense;
-  if (!rows.length) {
-    empty(container, type === 'income' ? 'Nenhuma entrada neste mês' : 'Nenhum gasto neste mês', 'Lance seus gastos e veja aqui quanto vai para cada categoria.');
+function hiddenChart(container) {
+  container.replaceChildren(el('p', 'Gráfico escondido junto com os valores.', 'note chart-hidden'));
+}
+
+function drawCategories(container, data) {
+  if (!data.categories.length) {
+    empty(container, 'Nenhum gasto neste mês', 'Lance seus gastos e veja aqui quanto vai para cada categoria.');
     return;
   }
   container.replaceChildren();
-  const max = rows[0][1];
-  for (const [name, value] of rows) {
-    const info = categoryInfo(doc, name, type);
+  const max = data.categories[0][1];
+  for (const [name, value] of data.categories) {
     const row = el('div', undefined, 'category');
-    const top = el('div', undefined, 'category-top');
-    const label = el('span');
-    label.append(categoryBadge(name, type), document.createTextNode(' ' + name));
-    top.append(label, el('b', money(value)));
-    const track = el('div', undefined, 'bar-track');
+    const label = el('span', undefined, 'name');
+    label.append(categoryBadge(name, 'expense'), el('span', name));
+    const track = el('div', undefined, 'bar-space');
     const fill = el('div', undefined, 'bar-fill');
-    fill.style.width = isPrivate() ? '0%' : (value / max * 100) + '%';
-    if (info?.color) fill.style.background = info.color;
+    fill.style.width = isPrivate() ? '0%' : Math.max(1, value / max * 100) + '%';
     track.append(fill);
-    row.append(top, track, el('small', isPrivate() ? '' : Math.round(value / totalValue * 100) + '% do total'));
+    const amount = el('b', money(value), 'value');
+    if (!isPrivate()) amount.append(el('small', Math.round(value / data.expense * 100) + '%'));
+    row.append(label, track, amount);
     container.append(row);
   }
 }
@@ -1913,13 +1960,13 @@ function barChart(container, rows, { valueFn = r => r.balance, labelFn = r => mo
   const step = niceStep(hi - lo);
   const top = Math.ceil(hi / step) * step, bottom = Math.floor(lo / step) * step, range = top - bottom;
   const pos = v => (top - v) / range * 100;
-  const chartBox = el('div', undefined, 'axis-chart');
+  const chartBox = el('div', undefined, 'axis-chart' + (rows.length > 6 ? ' many' : ''));
   chartBox.setAttribute('role', 'img');
   chartBox.setAttribute('aria-label', 'Gráfico: ' + rows.map(r => `${labelFn(r)} ${money(valueFn(r))}`).join('; '));
   const axis = el('div', undefined, 'axis-y');
   const plot = el('div', undefined, 'axis-plot');
   for (let v = bottom; v <= top + 1; v += step) {
-    const tick = el('span', compactMoney(v), 'axis-tick');
+    const tick = el('span', compactNumber(v), 'axis-tick');
     tick.style.top = pos(v) + '%';
     axis.append(tick);
     const line = el('div', undefined, 'axis-line' + (v === 0 ? ' zero' : ''));
@@ -1933,13 +1980,13 @@ function barChart(container, rows, { valueFn = r => r.balance, labelFn = r => mo
     const bar = el('div', undefined, 'axis-bar' + (v < 0 ? ' bad' : ''));
     bar.style.top = pos(Math.max(v, 0)) + '%';
     bar.style.height = Math.max(0.6, Math.abs(v) / range * 100) + '%';
-    const value = el('span', compactMoney(v), 'axis-value' + (v < 0 ? ' negative' : ''));
+    const value = el('span', compactNumber(v), 'axis-value' + (v < 0 ? ' negative' : ''));
     value.style.top = v < 0 ? `calc(${pos(v)}% + 4px)` : `calc(${pos(v)}% - 20px)`;
     col.append(bar, value);
     cols.append(col);
   }
   plot.append(cols);
-  const labels = el('div', undefined, 'axis-labels');
+  const labels = el('div', undefined, 'axis-labels' + (rows.length > 6 ? ' many' : ''));
   for (const r of rows) labels.append(el('span', labelFn(r)));
   chartBox.append(axis, plot);
   container.append(chartBox, labels);
@@ -1948,20 +1995,24 @@ function barChart(container, rows, { valueFn = r => r.balance, labelFn = r => mo
 function chart(container, rows, table = false) {
   container.replaceChildren();
   barChart(container, rows);
-  if (table) {
-    const wrap = el('div', undefined, 'table-wrap projection-table');
-    const t = el('table');
-    const head = el('tr');
-    for (const s of ['Mês', 'Entradas previstas', 'Saídas previstas', 'Dinheiro livre no fim do mês']) head.append(el('th', s));
-    t.append(head);
-    for (const r of rows) {
-      const tr = el('tr');
-      tr.append(el('td', monthLongText(r.month)), el('td', signedMoney(r.income), 'amount-pos'), el('td', signedMoney(-r.expense), 'amount-neg'), el('td', money(r.balance), r.balance < 0 ? 'negative' : ''));
-      t.append(tr);
-    }
-    wrap.append(t);
-    container.append(wrap);
+  if (!table) return;
+  const t = el('table', undefined, 'stack projection-table');
+  const head = el('thead'), headRow = el('tr'), body = el('tbody');
+  for (const [text, cls] of [['Mês'], ['Entradas previstas', 'num'], ['Saídas previstas', 'num'], ['Livre no fim do mês', 'num']]) headRow.append(el('th', text, cls));
+  head.append(headRow);
+  for (const r of rows) {
+    const tr = el('tr');
+    tr.append(
+      cell(monthLongText(r.month), 'c-main'),
+      cell(signedMoney(r.income), 'num c-hide amount-pos'),
+      cell(signedMoney(-r.expense), 'num c-hide'),
+      cell(money(r.balance), 'num c-val strong' + (r.balance < 0 ? ' negative' : '')),
+      cell(`entram ${money(r.income)}, saem ${money(r.expense)}`, 'c-wide phone-only')
+    );
+    body.append(tr);
   }
+  t.append(head, body);
+  container.append(t);
 }
 
 function eventSign(e) {
@@ -1970,145 +2021,146 @@ function eventSign(e) {
 
 function eventAmount(e) {
   const s = eventSign(e);
-  return s === 0 ? '⇄ ' + money(e.amount_cents) : signedMoney(s * e.amount_cents);
+  return s === 0 ? money(e.amount_cents) : signedMoney(s * e.amount_cents);
 }
 
-// Lista de compromissos: sempre mostra data, valor e o que fazer.
-function upcoming(container, events, { limit = 5, emptyTitle = 'Nada previsto por aqui', emptyText = 'Cadastre gastos futuros, contas que se repetem ou dívidas.' } = {}) {
+// Lista de compromissos: data, o que é, valor e o que fazer. Mostra os primeiros e abre o resto sob demanda.
+const openLists = new Set();
+function upcoming(container, events, { limit = 8, emptyTitle, emptyText } = {}) {
   if (!events.length) {
     empty(container, emptyTitle, emptyText);
     return;
   }
   container.replaceChildren();
-  for (const e of events.slice(0, limit)) {
-    const row = el('div', undefined, 'item');
-    const detail = el('div', undefined, 'detail');
+  for (const e of openLists.has(container.id) ? events : events.slice(0, limit)) {
     const when = e.original_date || e.date;
     const late = when < today();
-    const kindText = e.source === 'invoice' ? 'Fatura de cartão' : e.source === 'debt' ? 'Parcela de dívida' + (e.debt_month ? ' de ' + monthText(e.debt_month) : '') : e.source === 'rule' || e.rule_id ? 'Repete todo mês' : e.type === 'transfer' ? 'Transferência' : (e.category || '');
-    detail.append(
-      el('b', e.source === 'invoice' ? `Fatura ${doc.cards.find(c => c.id === e.card_id)?.name || ''} · ${monthText(e.month)}` : e.description),
-      el('small', `${late ? 'Atrasado desde ' + dateText(when) : dateText(when)} · ${kindText}`, late ? 'late' : '')
+    const kind = e.source === 'invoice' ? 'fatura de ' + monthText(e.month) : e.source === 'debt' ? 'parcela' + (e.debt_month ? ' de ' + monthText(e.debt_month) : ' de dívida') : e.source === 'rule' || e.rule_id ? 'todo mês' : e.type === 'transfer' ? 'transferência' : (e.category || 'só esta vez');
+    const name = eventLabel(e);
+    const row = el('div', undefined, 'agenda-row');
+    const detail = el('div', undefined, 'detail');
+    detail.append(el('b', name), el('small', late ? `atrasado desde ${dayMonth(when)}, ${kind}` : kind, late ? 'late' : ''));
+    const waiting = e.source !== 'entry' || e.status === 'planned';
+    const verb = e.type === 'income' ? 'Recebi' : e.type === 'transfer' ? 'Transferi' : 'Paguei';
+    row.append(
+      el('span', late ? 'hoje' : dayMonth(e.date), 'when'),
+      detail,
+      el('strong', eventAmount(e), eventSign(e) > 0 ? 'amount-pos' : eventSign(e) < 0 ? '' : 'amount-neutral'),
+      waiting ? button(verb, () => settle(e), 'quiet small') : el('span', undefined, 'small'),
+      moreMenu(name, [
+        waiting && [verb, () => settle(e), 'only-narrow'],
+        e.source === 'invoice' && ['Ver fatura', () => openInvoice(e.card_id, e.invoice_month)],
+        e.source === 'debt' && ['Ver dívida', () => view('debts')],
+        e.source === 'rule' && ['Editar', () => editOccurrence(e)],
+        e.source === 'rule' && ['Excluir', () => removeOccurrence(e), 'danger-text'],
+        e.source === 'entry' && ['Editar', () => e.rule_id ? editOccurrence(e) : edit('entry', e.id)],
+        e.source === 'entry' && ['Excluir', () => e.rule_id ? removeOccurrence(e) : remove('entries', e.id), 'danger-text']
+      ])
     );
-    const actions = el('div', undefined, 'item-actions');
-    if (e.source === 'invoice') {
-      actions.append(button('Ver fatura', () => {
-        selectedCardId = e.card_id;
-        $('#card-month').value = e.invoice_month;
-        view('cards');
-        renderCards();
-      }));
-    }
-    if (e.source === 'rule') {
-      actions.append(button('Editar', () => editOccurrence(e)), button('Excluir', () => removeOccurrence(e)));
-    } else if (e.source === 'entry') {
-      actions.append(button('Editar', () => e.rule_id ? editOccurrence(e) : edit('entry', e.id)));
-    }
-    if (e.source !== 'entry' || e.status === 'planned') actions.append(button(e.type === 'income' ? 'Receber' : 'Pagar', () => settle(e), 'text-btn strong'));
-    const icon = e.source === 'invoice' && e.card_id ? '▰' : e.type === 'income' ? '↙' : '↗';
-    const amount = el('strong', eventAmount(e), 'event-amount ' + (eventSign(e) > 0 ? 'amount-pos' : eventSign(e) < 0 ? 'amount-neg' : 'amount-neutral'));
-    row.append(el('div', icon, 'icon'), detail, amount, actions);
     container.append(row);
   }
-  if (events.length > limit) container.append(el('p', `+ ${events.length - limit} outro(s) no período.`, 'note'));
+  if (events.length > limit) {
+    const open = openLists.has(container.id);
+    container.append(button(open ? 'Mostrar menos' : `Mostrar mais ${events.length - limit}`, () => {
+      openLists[open ? 'delete' : 'add'](container.id);
+      upcoming(container, events, { limit });
+    }, 'text-btn show-all'));
+  }
 }
 
-// O dia mais apertado do período: o saldo final pode ser bom e ainda assim faltar no meio do caminho.
-function tightestDay(outlook) {
-  const { low } = outlook;
-  const when = low.date === today() ? 'hoje' : dateText(low.date);
-  if (low.balance < 0) return `Dia mais apertado: ${when}, com ${money(low.balance)}. Adie um pagamento ou garanta uma entrada antes dessa data.`;
-  const reserved = goalsReserved(doc);
-  return `Dia mais apertado: ${when}, com ${money(low.balance)}.` + (reserved > low.balance ? ` Isso é menos que os ${money(reserved)} guardados em metas.` : '');
-}
-
+// O valor de hoje e a resposta que importa: dá para chegar até o fim dos próximos 30 dias?
+// O saldo final pode ser bom e ainda assim faltar no meio do caminho, por isso o dia mais apertado aparece.
 function renderOutlook() {
   const end = addDays(today(), 30);
   const outlook = dayProjection(doc, end);
+  const { low } = outlook;
+  const text = el('p', undefined, 'outlook-text' + (low.balance < 0 ? ' short' : ''));
+  const when = low.date === today() ? 'hoje' : dayMonthLong(low.date);
+  const lowText = el('b', `${when}, com `);
+  lowText.append(el('span', money(low.balance), 'value'));
+  if (!doc.accounts.length) text.append('Cadastre sua primeira conta para ver a linha do mês.');
+  else if (low.balance < 0) text.append('Vai faltar dinheiro. O pior dia é ', lowText, '. Adie um pagamento ou garanta uma entrada antes disso.');
+  else if (!outlook.events.length) text.append(`Nada previsto até ${dayMonthLong(end)}. Cadastre as contas do mês para ver se o dinheiro chega.`);
+  else text.append(`Dá para pagar tudo até ${dayMonthLong(end)}. O dia mais apertado é `, lowText, '.');
   const root = $('#cash-outlook');
+  root.replaceChildren(el('div', money(outlook.opening), 'outlook-amount' + (outlook.opening < 0 ? ' negative' : '')), text);
+  const reserved = goalsReserved(doc);
+  if (reserved) root.append(el('p', reserved > outlook.opening
+    ? `Você separou ${money(reserved)} para metas, mais do que tem livre hoje.`
+    : `${money(reserved)} desse dinheiro estão guardados em metas.` + (reserved > low.balance ? ' No dia mais apertado sobra menos que isso.' : ''), 'outlook-extra'));
+  renderDayLine(outlook, today(), end);
+  $('#agenda-totals').textContent = outlook.events.length ? `entram ${money(outlook.income)}, saem ${money(outlook.expense)}` : '';
+  upcoming($('#overview-agenda'), scheduled(doc, today(), end), { emptyTitle: 'Nada previsto para os próximos 30 dias', emptyText: 'Contas que se repetem, faturas, parcelas e gastos com data futura aparecem aqui.' });
+}
+
+function renderOverviewAccounts() {
+  const root = $('#overview-accounts');
   root.replaceChildren();
-  const detail = el('div');
-  detail.append(
-    el('span', 'PRÓXIMOS 30 DIAS', 'eyebrow'),
-    el('h2', outlook.low.balance < 0 ? `Vai faltar dinheiro em ${shortDate(outlook.low.date)}.` : 'Dá para pagar o que está previsto.'),
-    el('p', tightestDay(outlook), 'tightest' + (outlook.low.balance < 0 ? ' negative' : '')),
-    el('p', `De hoje até ${dateText(end)}: ${signedMoney(outlook.income)} de entradas e ${signedMoney(-outlook.expense)} de saídas previstas (faturas, contas que se repetem, dívidas e previstos). VR não entra.`)
-  );
-  const value = el('div', undefined, 'outlook-value');
-  value.append(
-    el('small', `Dinheiro livre previsto em ${shortDate(end)}`),
-    el('strong', money(outlook.balance), outlook.balance < 0 ? 'negative' : ''),
-    button('Ver planejamento →', () => view('future'))
-  );
-  root.append(detail, value);
+  if (!doc.accounts.length) {
+    empty(root, 'Cadastre seus saldos', 'Banco, dinheiro vivo e vale-refeição.');
+    return;
+  }
+  for (const a of [...doc.accounts].sort((x, y) => (x.kind === 'benefit') - (y.kind === 'benefit'))) {
+    const row = el('div', undefined, 'report-line');
+    const label = el('span', a.name);
+    const notes = [doc.people.length > 1 && a.owner, a.kind === 'benefit' && 'à parte, só comida'].filter(Boolean).join(', ');
+    if (notes) label.append(el('small', notes));
+    const value = balance(doc, a);
+    row.append(label, el('b', money(value), value < 0 ? 'negative' : ''));
+    root.append(row);
+  }
+  const due = invoices(doc).filter(i => i.remaining && i.month <= today().slice(0, 7)).reduce((n, i) => n + i.remaining, 0);
+  if (due) {
+    const row = el('div', undefined, 'report-line');
+    const label = el('span', 'Faturas a pagar');
+    label.append(el('small', 'até este mês'));
+    row.append(label, el('b', signedMoney(-due)));
+    root.append(row);
+  }
+}
+
+const moreOrLess = pct => `${Math.abs(pct)}% ${pct > 0 ? 'a mais' : 'a menos'}`;
+
+function renderSpending() {
+  const month = $('#overview-month').value;
+  const before = shiftMonth(month, -1);
+  const r = report(doc, month);
+  const last = report(doc, before).expense;
+  const pct = last ? Math.round((r.expense - last) / last * 100) : 0;
+  const text = !last || isPrivate() ? '' : pct ? `${moreOrLess(pct)} que em ${monthText(before)}` : `igual a ${monthText(before)}`;
+  $('#overview-spent').replaceChildren(el('b', money(r.expense)), el('span', text, 'note-inline'));
+  drawCategories($('#category-chart'), r);
+  $('#overview-people-panel').hidden = doc.people.length < 2;
+  personSpending($('#overview-people'), r.byPerson);
+}
+
+function renderOverviewGoals() {
+  const root = $('#overview-goals');
+  $('#overview-goals-panel').hidden = !doc.goals.length;
+  root.replaceChildren();
+  for (const g of doc.goals) {
+    const info = goalInfo(g);
+    const row = el('div', undefined, 'mini-budget');
+    const line = el('div');
+    line.append(el('span', g.name), el('b', `${money(info.saved)} de ${money(g.target_cents)}`));
+    row.append(line, meter(info.pct, 'goal', 'Progresso da meta'));
+    root.append(row);
+  }
 }
 
 function render() {
   for (const id of ['overview-month', 'report-month', 'card-month']) {
     if (!$('#' + id).value) $('#' + id).value = today().slice(0, 7);
   }
-  const month = $('#overview-month').value;
-  const prevMonth = shiftMonth(month, -1);
-  const r = report(doc, month);
-  const prevR = report(doc, prevMonth);
-  const f = funds(doc);
-  const unpaid = invoices(doc).filter(i => i.remaining);
-  const due = unpaid.filter(i => i.month <= today().slice(0, 7)).reduce((n, i) => n + i.remaining, 0);
-  const reserved = goalsReserved(doc);
-
-  let diffText = '';
-  if (prevR.expense > 0) {
-    const pct = (r.expense - prevR.expense) / prevR.expense * 100;
-    diffText = Math.round(pct) === 0 ? 'igual ao mês anterior' : `${percentText(pct)} vs ${monthText(prevMonth)}`;
-  } else if (r.expense > 0) {
-    diffText = `${signedMoney(r.expense)} vs ${monthText(prevMonth)} (zerado)`;
-  }
-
   renderOutlook();
-  $('#metrics').replaceChildren(
-    metric('Dinheiro livre hoje', f.cash, reserved ? `Bancos + dinheiro vivo, sem VR · ${money(reserved)} guardados em metas` : 'Bancos + dinheiro vivo, sem VR', true),
-    metric('Vale-refeição (VR)', f.benefit, 'Separado: só para alimentação'),
-    metric('Faturas em aberto até este mês', due, 'Cartões ainda não pagos'),
-    metric('Gastos em ' + monthText(month), r.expense, 'Débito, Pix, dinheiro e parcelas do cartão', false, diffText)
-  );
-
-  drawCategories($('#category-chart'), r);
-  const end30 = addDays(today(), 30);
-  const events30 = scheduled(doc, today(), end30);
-  upcoming($('#overview-invoices'), events30.filter(e => e.source === 'invoice'), { limit: 4, emptyTitle: 'Nenhuma fatura vencendo', emptyText: 'Nenhuma fatura em aberto vence nos próximos 30 dias.' });
-  upcoming($('#overview-rules'), events30.filter(e => e.source === 'rule' || (e.source === 'entry' && e.rule_id)), { limit: 4, emptyTitle: 'Nenhuma conta que se repete', emptyText: 'Aluguel, internet e salário aparecem aqui. Cadastre em Planejar.' });
-  upcoming($('#overview-debts'), events30.filter(e => e.source === 'debt' || (e.source === 'entry' && e.debt_id)), { limit: 4, emptyTitle: 'Nenhuma parcela de dívida', emptyText: 'Nada de empréstimos ou acordos vencendo nos próximos 30 dias.' });
-  upcoming($('#overview-planned'), events30.filter(e => e.source === 'entry' && !e.rule_id && !e.debt_id), { limit: 4, emptyTitle: 'Nenhum outro previsto', emptyText: 'Gastos ou entradas avulsas com data futura aparecem aqui.' });
-
+  renderOverviewAccounts();
+  renderSpending();
+  renderOverviewGoals();
+  $('#overview-projection').closest('article').hidden = !uiPrefs.showChart;
   chart($('#overview-projection'), projection(doc));
   chart($('#future-projection'), projection(doc, Number($('#horizon').value)), true);
-  upcoming($('#future-list'), scheduled(doc, today(), addMonths(today(), 6)), { limit: 40, emptyText: 'Cadastre gastos futuros, contas que se repetem ou dívidas para ver a agenda.' });
-
-  const accountRoot = $('#overview-accounts');
-  accountRoot.replaceChildren();
-  for (const a of doc.accounts) {
-    const row = el('div', undefined, 'report-line');
-    row.append(el('span', a.name + (doc.people.length > 1 ? ' · ' + a.owner : '') + (a.kind === 'benefit' ? ' · VR' : a.kind === 'cash' ? ' · dinheiro vivo' : '')), el('b', money(balance(doc, a)), balance(doc, a) < 0 ? 'negative' : ''));
-    accountRoot.append(row);
-  }
-  if (!doc.accounts.length) empty(accountRoot, 'Cadastre seus saldos', 'Itaú, Nubank, PicPay, dinheiro vivo e VR.');
-
-  const day = $('#forecast-date').value >= today() ? $('#forecast-date').value : today();
-  const forecast = dayProjection(doc, day);
-  const result = $('#day-summary');
-  result.replaceChildren();
-  for (const [label, value, signedValue] of [
-    ['Dinheiro livre hoje', forecast.opening, false],
-    ['Entradas previstas', forecast.income, true],
-    ['Saídas previstas', -forecast.expense, true],
-    ['Dinheiro livre em ' + dateText(day), forecast.balance, false],
-    ['Dia mais apertado: ' + dateText(forecast.low.date), forecast.low.balance, false]
-  ]) {
-    const row = el('div', undefined, 'report-line');
-    row.append(el('span', label), el('b', signedValue ? signedMoney(value) : money(value), value < 0 ? 'negative' : ''));
-    result.append(row);
-  }
-
+  upcoming($('#future-list'), scheduled(doc, today(), addMonths(today(), 6)), { limit: 6, emptyTitle: 'Agenda vazia', emptyText: 'Cadastre gastos futuros, contas que se repetem ou dívidas.' });
+  renderForecast();
   renderGoals();
   renderBudgets();
   renderPeopleFilters();
@@ -2121,45 +2173,61 @@ function render() {
   renderPeople();
   renderCategories();
   renderPreferences();
-
-  $('#overview-people-panel').hidden = doc.people.length < 2;
-  personSpending($('#overview-people'), r.byPerson);
-  $('#overview-projection').closest('article').hidden = !uiPrefs.showChart;
   fileStatus();
 }
 
+function renderForecast() {
+  const day = $('#forecast-date').value >= today() ? $('#forecast-date').value : today();
+  const forecast = dayProjection(doc, day);
+  $('#day-summary').replaceChildren(...[
+    ['Dinheiro livre hoje', forecast.opening],
+    ['Entradas previstas', forecast.income, true],
+    ['Saídas previstas', -forecast.expense, true],
+    ['Vai sobrar em ' + dateText(day), forecast.balance],
+    ['Dia mais apertado: ' + dateText(forecast.low.date), forecast.low.balance]
+  ].map(([label, value, signed]) => {
+    const row = el('div');
+    row.append(el('span', label), el('b', signed ? signedMoney(value) : money(value), value < 0 && !signed ? 'negative' : ''));
+    return row;
+  }));
+}
+
 function renderAccounts() {
-  const root = $('#account-cards');
+  const root = $('#account-list');
   root.replaceChildren();
   if (!doc.accounts.length) {
-    empty(root, 'Onde você tem dinheiro hoje?', 'Use um dos atalhos acima e informe o saldo real.');
+    empty(root, 'Onde você tem dinheiro hoje?', 'Use um dos atalhos abaixo e informe o saldo real.');
     return;
   }
   for (const a of doc.accounts) {
-    const card = el('article', undefined, 'account-card');
+    const row = el('div', undefined, 'item account-row');
     const value = balance(doc, a);
-    card.append(
-      el('h3', a.name),
-      el('p', (doc.people.length > 1 ? a.owner + ' · ' : '') + ({ bank: 'Conta bancária', cash: 'Dinheiro em espécie', benefit: 'Vale-refeição (separado)' }[a.kind])),
-      el('div', money(value), 'amount' + (value < 0 ? ' negative' : '')),
-      el('p', `Ponto de partida: ${money(a.balance_cents)} em ${dateText(a.balance_date)}`)
+    const detail = el('div', undefined, 'detail');
+    detail.append(
+      el('b', a.name),
+      el('small', [doc.people.length > 1 && a.owner, { bank: 'conta bancária', cash: 'dinheiro em espécie', benefit: 'vale-refeição, à parte' }[a.kind], `começou com ${money(a.balance_cents)} em ${dateText(a.balance_date)}`].filter(Boolean).join(', '))
     );
-    const actions = el('div', undefined, 'actions');
-    actions.append(
-      button('− Saída', () => edit('entry', null, { type: 'expense', account_id: a.id })),
-      button('+ Entrada', () => edit('entry', null, { type: 'income', account_id: a.id })),
-      button('Ver extrato', () => {
-        $('#entries-account-filter').value = a.id;
-        $('#entries-month').value = '';
-        view('entries');
-        renderEntries();
-      }),
-      button('Editar', () => edit('account', a.id)),
-      button('Excluir', () => remove('accounts', a.id), 'text-btn danger-text')
-    );
-    card.append(actions);
-    root.append(card);
+    const actions = el('div', undefined, 'item-actions');
+    const statement = () => {
+      $('#entries-account-filter').value = a.id;
+      $('#entries-month').value = '';
+      view('entries');
+      renderEntries();
+    };
+    actions.append(button('Ver extrato', statement, 'text-btn wide-only'), moreMenu(a.name, [
+      ['Ver extrato', statement, 'only-narrow'],
+      ['Lançar saída', () => edit('entry', null, { type: 'expense', account_id: a.id })],
+      ['Lançar entrada', () => edit('entry', null, { type: 'income', account_id: a.id })],
+      ['Editar', () => edit('account', a.id)],
+      ['Excluir', () => remove('accounts', a.id), 'danger-text']
+    ]));
+    row.append(detail, el('strong', money(value), 'big' + (value < 0 ? ' negative' : '')), actions);
+    root.append(row);
   }
+  const f = funds(doc);
+  const total = el('div', undefined, 'item total-row');
+  total.append(el('b', 'Dinheiro livre, sem o vale-refeição', 'detail'), el('strong', money(f.cash), 'big' + (f.cash < 0 ? ' negative' : '')));
+  root.append(total);
 }
 
 function entrySign(e) {
@@ -2179,12 +2247,12 @@ function openInvoice(cardId, month) {
   renderCards();
 }
 
-const KIND_LABEL = { rule: '↻ Recorrente', card: '💳 Cartão', debt: 'Dívida', invoice_payment: 'Pagamento de fatura' };
+const KIND_LABEL = { rule: 'todo mês', card: 'cartão', debt: 'dívida', invoice_payment: 'pagamento de fatura' };
 
 function renderEntries() {
   const catFilter = $('#category-filter');
   const selectedCat = catFilter.value;
-  catFilter.replaceChildren(new Option('Todas as categorias', ''));
+  catFilter.replaceChildren(new Option('Todas', ''));
   for (const [type, label] of [['expense', 'Saídas'], ['income', 'Entradas']]) {
     const group = document.createElement('optgroup');
     group.label = label;
@@ -2195,7 +2263,7 @@ function renderEntries() {
 
   const accFilter = $('#entries-account-filter');
   const selectedAcc = accFilter.value;
-  accFilter.replaceChildren(new Option('Todas as contas e cartões', ''));
+  accFilter.replaceChildren(new Option('Todas', ''));
   const accGroup = document.createElement('optgroup');
   accGroup.label = 'Contas';
   for (const a of doc.accounts) accGroup.append(new Option(a.name + (doc.people.length > 1 ? ` (${a.owner})` : ''), a.id));
@@ -2203,7 +2271,7 @@ function renderEntries() {
   if (doc.cards.length) {
     const cardGroup = document.createElement('optgroup');
     cardGroup.label = 'Cartões';
-    for (const c of doc.cards) cardGroup.append(new Option('💳 ' + c.name, c.id));
+    for (const c of doc.cards) cardGroup.append(new Option(c.name, c.id));
     accFilter.append(cardGroup);
   }
   accFilter.value = selectedAcc;
@@ -2233,34 +2301,26 @@ function renderEntries() {
     ledgerMatches(e, query)
   );
 
-  // Totais do que está listado: "já aconteceu" separado de "incluindo previstos".
-  const done = entries.filter(e => e.done);
-  const totals = [
-    ['Já aconteceu', done, 'O que já entrou ou saiu (compra no cartão conta no mês da fatura)'],
-    ['Incluindo previstos', entries, 'Já aconteceu + recorrências, parcelas e previstos']
-  ];
-  const summaryEl = $('#entries-summary');
-  summaryEl.replaceChildren();
-  for (const [label, list, note] of totals) {
-    const t = ledgerTotals(list);
-    const row = el('div', undefined, 'summary-row');
-    const head = el('div', undefined, 'summary-head');
-    head.append(el('b', label), el('small', `${t.count} item(ns) · ${note}`));
-    const values = el('div', undefined, 'summary-values');
-    for (const [name, value] of [['Entradas', t.income], ['Saídas (gastos + parcelas de cartão)', -t.expense], ['Saldo', t.result]]) {
-      const cell = el('div');
-      cell.append(el('small', name), el('strong', signedMoney(value), value > 0 ? 'amount-pos' : value < 0 ? 'amount-neg' : 'amount-neutral'));
-      values.append(cell);
-    }
-    row.append(head, values);
-    summaryEl.append(row);
+  // Totais do que está listado: "já aconteceu" separado de "com previstos".
+  const all = ledgerTotals(entries);
+  const totals = $('#entries-summary');
+  totals.replaceChildren(el('span', '', 'head corner'), ...['Entradas', 'Saídas', 'Saldo'].map(t => el('span', t, 'head num')));
+  for (const [label, note, t] of [
+    ['Já aconteceu', 'compra no cartão conta no mês da fatura', ledgerTotals(entries.filter(e => e.done))],
+    ['Com os previstos', 'inclui o que ainda vai acontecer', all]
+  ]) {
+    const head = el('div', undefined, 'total-label');
+    head.append(el('b', label), el('small', note));
+    totals.append(el('i', undefined, 'rule'), head, ...[[t.income, 'amount-pos'], [-t.expense, ''], [t.result, t.result < 0 ? 'negative' : '']].map(([value, tone]) => el('strong', signedMoney(value), 'num ' + (value ? tone : 'amount-neutral'))));
   }
-  const allTotals = ledgerTotals(entries);
-  const notes = [(monthVal ? 'Período: ' + monthLongText(monthVal) : 'Todos os meses (contas que se repetem previstas até ' + monthText(repeatTo.slice(0, 7)) + ')') + '.', 'Transferências entre suas contas não entram nos totais.'];
-  if (allTotals.invoicePayments) notes.push(`Faturas pagas neste período: ${money(allTotals.invoicePayments)} (conta pela data do pagamento). Não somam em Saídas porque as compras já contam pelas parcelas.`);
-  summaryEl.append(el('p', notes.join(' '), 'note'));
+  const notes = ['Transferências entre suas contas não entram nos totais.'];
+  if (!monthVal) notes.unshift(`Contas que se repetem previstas até ${monthText(repeatTo.slice(0, 7))}.`);
+  if (all.invoicePayments) notes.push(`Faturas pagas neste período: ${money(all.invoicePayments)}. Não somam em Saídas porque as compras já contam pelas parcelas.`);
+  $('#entries-note').textContent = notes.join(' ');
 
-  $('#entries-clear-filters').hidden = !(monthVal || selectedCat || selectedAcc || typeVal || statusVal || personVal || query);
+  const active = [selectedCat, selectedAcc, typeVal, statusVal, personVal].filter(Boolean).length;
+  $('#filter-toggle').textContent = active ? `Filtros (${active})` : 'Filtros';
+  $('#entries-clear-filters').hidden = !(selectedCat || selectedAcc || typeVal || statusVal || personVal || query);
 
   const root = $('#entry-rows');
   root.replaceChildren();
@@ -2270,64 +2330,235 @@ function renderEntries() {
   for (const e of entries.slice(entriesPage * 50, (entriesPage + 1) * 50)) {
     const tr = el('tr');
     tr.dataset.kind = e.kind;
-    const description = el('td');
-    const title = el('b');
-    if (e.type === 'income' || e.type === 'expense') title.append(categoryBadge(e.category, e.type), document.createTextNode(' '));
-    title.append(document.createTextNode(e.type === 'card_payment' ? `Pagamento da fatura ${doc.cards.find(c => c.id === e.card_id)?.name || ''} (${monthText(e.invoice_month)})` : e.description));
-    if (KIND_LABEL[e.kind]) title.append(document.createTextNode(' '), el('span', KIND_LABEL[e.kind] + (e.kind === 'card' && e.installments > 1 ? ` ${e.installment}/${e.installments}` : ''), 'kind-badge kind-' + e.kind));
-    const meta = [
-      e.type === 'transfer' ? 'Transferência entre contas' : e.type === 'card_payment' ? 'Não é gasto novo: as compras já contam pelas parcelas' : (e.category || 'Outros'),
-      e.kind === 'card' ? `compra em ${dateText(e.purchase_date)} · fatura de ${monthText(e.invoice_month)}` : '',
-      doc.people.length > 1 && e.type !== 'transfer' && (e.person_id || e.split_people?.length) ? (e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id)) : '',
-      e.debt_id && e.kind !== 'debt' ? 'pagamento de dívida' : '',
+    const name = e.type === 'card_payment' ? `Fatura ${doc.cards.find(c => c.id === e.card_id)?.name || ''} de ${monthText(e.invoice_month)}` : e.description;
+    const account = e.kind === 'debt' ? '' : accountName(e.kind === 'card' ? e.card_id : e.account_id) + (e.type === 'transfer' ? ' para ' + accountName(e.destination_id) : '');
+    const title = el('b', name);
+    if (KIND_LABEL[e.kind]) title.append(el('span', KIND_LABEL[e.kind] + (e.kind === 'card' && e.installments > 1 ? ` ${e.installment}/${e.installments}` : ''), 'kind-badge'));
+    const meta = el('small', [
+      e.type === 'transfer' ? 'transferência entre contas' : e.type === 'card_payment' ? 'não é gasto novo: as compras já contam' : (e.category || 'Outros'),
+      e.kind === 'card' && `compra em ${dateText(e.purchase_date)}`,
+      doc.people.length > 1 && e.type !== 'transfer' && (e.person_id || e.split_people?.length) && (e.split_people?.length > 1 ? 'dividido entre ' + e.split_people.map(id => personName(doc, id)).join(' e ') : personName(doc, e.person_id)),
+      e.debt_id && e.kind !== 'debt' && 'pagamento de dívida',
       tagsText(e.tags)
-    ].filter(Boolean).join(' · ');
-    description.append(title, el('small', meta));
-    if (e.note) description.append(el('small', '“' + e.note + '”', 'entry-note'));
-
-    const account = el('td', e.kind === 'debt' ? '—' : e.kind === 'card' ? '💳 ' + accountName(e.card_id) : accountName(e.account_id));
-    if (e.type === 'transfer') account.append(el('small', '→ ' + accountName(e.destination_id)));
+    ].filter(Boolean).join(', '));
+    if (account) meta.append(el('span', ', ' + account, 'acc-inline'));
+    const words = el('div');
+    words.append(title, meta);
+    if (e.note) words.append(el('small', '“' + e.note + '”', 'entry-note'));
+    const description = el('div', undefined, 'entry-main');
+    description.append(e.type === 'income' || e.type === 'expense' ? categoryBadge(e.category, e.type) : el('span', '⇄', 'cat-badge'), words);
+    const main = cell(undefined, 'c-main');
+    main.append(description);
 
     const sign = entrySign(e);
-    const valCell = el('td', sign === 0 ? '⇄ ' + money(e.amount_cents) : signedMoney(sign * e.amount_cents));
-    valCell.className = e.type === 'card_payment' || sign === 0 ? 'amount-neutral' : sign > 0 ? 'amount-pos' : 'amount-neg';
-
-    const status = el('td');
     const late = !e.done && e.date < today();
-    status.append(el('span', e.done ? (e.kind === 'card' ? 'Compra feita' : 'Já aconteceu') : late ? 'Previsto · atrasado' : 'Previsto', 'pill' + (e.done ? ' done' : ' planned')));
+    const status = cell(undefined, 'c-status' + (e.done ? '' : ' is-planned'));
+    status.append(e.done ? document.createTextNode(e.kind === 'card' ? 'Compra feita' : 'Já aconteceu') : el('span', late ? 'Atrasado' : 'Previsto', 'pill ' + (late ? 'level-over' : 'planned')));
 
-    const actions = el('td');
-    if (e.kind === 'card') {
-      // Parcela de cartão não se edita aqui (quebraria a fatura): leva para a fatura correspondente.
-      actions.append(button('Ver fatura', () => openInvoice(e.card_id, e.invoice_month), 'text-btn strong'));
-    } else if (e.virtual) {
-      actions.append(button('Confirmar', () => settle(e), 'text-btn strong'));
-      if (e.kind === 'rule') actions.append(button('Editar', () => editOccurrence(e)), button('Excluir', () => removeOccurrence(e), 'text-btn danger-text'));
-      if (e.kind === 'debt') actions.append(button('Ver dívida', () => { view('debts'); render(); }));
-    } else {
-      if (e.status === 'planned') actions.append(button('Confirmar', () => settle({ ...e, source: 'entry', source_id: e.id }), 'text-btn strong'));
-      if (e.type !== 'card_payment' && !e.debt_id) actions.append(button('Duplicar', () => edit('entry', null, { ...e, id: null, rule_id: undefined, scheduled_date: undefined, date: today(), status: 'paid' })));
-      actions.append(
-        button('Editar', () => e.rule_id ? editOccurrence(e) : edit('entry', e.id)),
-        button('Excluir', () => e.rule_id ? removeOccurrence(e) : remove('entries', e.id), 'text-btn danger-text')
-      );
-    }
-    tr.append(el('td', dateText(e.date)), description, account, valCell, status, actions);
+    // Uma ação à vista (a que resolve a linha); o resto fica no menu "…".
+    const actions = el('div', undefined, 'actions');
+    const settleRow = () => settle(e.virtual ? e : { ...e, source: 'entry', source_id: e.id });
+    const remover = e.rule_id ? () => removeOccurrence(e) : () => remove('entries', e.id);
+    const editor = e.rule_id ? () => editOccurrence(e) : () => edit('entry', e.id);
+    const waiting = e.kind !== 'card' && (e.virtual || e.status === 'planned');
+    const invoice = () => openInvoice(e.card_id, e.invoice_month);
+    if (e.kind === 'card') actions.append(button('Ver fatura', invoice));
+    else if (waiting) actions.append(button('Confirmar', settleRow));
+    actions.append(moreMenu(name, [
+      waiting && ['Confirmar', settleRow, 'only-narrow'],
+      // Parcela de cartão não se edita aqui (quebraria a fatura): leva para a fatura ou para a compra inteira.
+      e.kind === 'card' && ['Ver fatura', invoice, 'only-narrow'],
+      e.kind === 'card' && ['Editar compra', () => edit('purchase', e.group_id)],
+      e.virtual && e.kind === 'debt' && ['Ver dívida', () => view('debts')],
+      !e.virtual && e.type !== 'card_payment' && !e.debt_id && ['Duplicar', () => edit('entry', null, { ...e, id: null, rule_id: undefined, scheduled_date: undefined, date: today(), status: 'paid' })],
+      (!e.virtual || e.kind === 'rule') && ['Editar', editor],
+      (!e.virtual || e.kind === 'rule') && ['Excluir', remover, 'danger-text']
+    ]));
+    const act = cell(undefined, 'c-act');
+    act.append(actions);
+    tr.append(
+      cell(dateText(e.date), 'c-date'), main, cell(account || '—', 'c-acc'),
+      cell(sign === 0 ? money(e.amount_cents) : signedMoney(sign * e.amount_cents), 'num c-val strong ' + (e.type === 'card_payment' || sign === 0 ? 'amount-neutral' : sign > 0 ? 'amount-pos' : '')),
+      status, act
+    );
     root.append(tr);
   }
 
   const pager = $('#entry-pagination');
   pager.replaceChildren();
-  const previous = button('← Anterior', () => { entriesPage--; renderEntries(); }, 'quiet');
-  const next = button('Próxima →', () => { entriesPage++; renderEntries(); }, 'quiet');
+  const previous = button('Anterior', () => { entriesPage--; renderEntries(); }, 'quiet');
+  const next = button('Próxima', () => { entriesPage++; renderEntries(); }, 'quiet');
   previous.disabled = entriesPage === 0;
   next.disabled = entriesPage >= pageCount - 1;
-  pager.append(previous, el('span', entries.length + ' item(ns) · página ' + (entriesPage + 1) + ' de ' + pageCount), next);
+  pager.append(previous, el('span', entries.length + ' lançamentos, página ' + (entriesPage + 1) + ' de ' + pageCount), next);
   pager.hidden = entries.length <= 50;
 
   $('#entry-empty').replaceChildren();
-  if (!entries.length) empty($('#entry-empty'), 'Nenhum lançamento neste filtro', 'Limpe os filtros ou clique em “Todos os meses” para ver todo o histórico.');
+  if (!entries.length) empty($('#entry-empty'), 'Nenhum lançamento neste filtro', 'Limpe os filtros ou toque em “Todos” para ver todo o histórico.');
 }
+
+// Linha do mês: o dinheiro livre no fim de cada dia, em degraus, com o ponto mais baixo marcado.
+const SVG = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs = {}, text) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const dayIndex = (from, to) => Math.round((new Date(to + 'T12:00:00') - new Date(from + 'T12:00:00')) / 86400000);
+const measure = document.createElement('canvas').getContext('2d');
+function textWidth(text, bold) {
+  measure.font = `${bold ? 650 : 400} 13px "Schibsted Grotesk", system-ui, sans-serif`;
+  return measure.measureText(text).width;
+}
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+function eventLabel(e) {
+  return e.source === 'invoice' ? `Fatura ${doc.cards.find(c => c.id === e.card_id)?.name || ''}` : e.description;
+}
+
+let dayLine = null;
+
+function drawDayLine() {
+  const root = $('#day-line');
+  if (!dayLine) return;
+  if (isPrivate()) return hiddenChart(root);
+  const width = Math.floor(root.clientWidth);
+  if (!width) return;
+  const { outlook, start, end } = dayLine;
+  const narrow = width < 560;
+  const height = narrow ? 170 : 250, top = 18, floor = height - 28;
+  const total = dayIndex(start, end);
+  const steps = outlook.days.map(d => ({ ...d, i: dayIndex(start, d.date) }));
+  const values = steps.map(d => d.balance);
+  const hi = Math.max(0, ...values), lo = Math.min(0, ...values);
+  const unit = niceStep((hi - lo) || 10000);
+  const max = hi + (hi - lo || 10000) * 0.12, min = lo < 0 ? lo - (hi - lo) * 0.12 : 0;
+  const x = i => Math.round(i / total * width);
+  const y = v => Math.round(top + (max - v) / (max - min) * (floor - top));
+  const short = outlook.low.balance < 0 ? ' short' : '';
+
+  const chart = svg('svg', { height, viewBox: `0 0 ${width} ${height}`, role: 'img', tabindex: 0 });
+  chart.setAttribute('aria-label', 'Dinheiro livre dia a dia: ' + steps.map(d => `${dateText(d.date)}, ${money(d.balance)}`).join('; ') + '. Use as setas para percorrer os dias.');
+
+  // Tudo que já ocupa espaço no desenho; um texto só entra se não encostar em nada.
+  const taken = [];
+  const place = (text, cls, spots, bold) => {
+    const w = textWidth(text, bold) + 4;
+    for (const [px, py] of spots(w)) {
+      const box = { x: px, y: py - 13, w, h: 17 };
+      if (box.x < 0 || box.x + w > width || box.y < 0 || taken.some(t => overlaps(box, t))) continue;
+      taken.push(box);
+      chart.append(svg('text', { x: px, y: py, class: cls }, text));
+      return true;
+    }
+    return false;
+  };
+
+  const areas = svg('g'), lines = svg('g');
+  let path = '';
+  steps.forEach((d, n) => {
+    const from = x(d.i), to = n + 1 < steps.length ? x(steps[n + 1].i) : width, at = y(d.balance);
+    areas.append(svg('rect', { x: from, y: Math.min(at, y(0)), width: Math.max(0, to - from), height: Math.abs(at - y(0)), class: 'area' + (d.balance < 0 ? ' neg' : '') }));
+    path += `${n ? 'V' + at : `M${from} ${at}`}H${to}`;
+    taken.push({ x: from, y: at - 4, w: to - from, h: 8 });
+    if (n) {
+      const before = y(steps[n - 1].balance);
+      taken.push({ x: from - 3, y: Math.min(before, at), w: 6, h: Math.abs(before - at) });
+    }
+    taken.push({ x: from - 7, y: at - 7, w: 14, h: 14 });
+  });
+  chart.append(areas, lines);
+  for (let v = Math.ceil(min / unit) * unit; v <= max; v += unit) {
+    lines.append(svg('line', { x1: 0, x2: width, y1: y(v) + .5, y2: y(v) + .5, class: v === 0 ? 'zero' : 'grid' }));
+  }
+  chart.append(svg('path', { d: path, class: 'path' }));
+
+  // Primeiro o ponto mais baixo, depois os dias que mais mexem no saldo.
+  const around = (px, py) => w => [[px + 8, py + 22], [px - w / 2, py + 24], [px + 10, py - 10], [px - w - 6, py + 22], [px - w - 8, py - 10]];
+  const lowAt = steps.find(d => d.date === outlook.low.date);
+  place('Menor ponto: ' + money(lowAt.balance), 'mark low' + short, around(x(lowAt.i), y(lowAt.balance)), true);
+  const byDay = Map.groupBy ? Map.groupBy(outlook.events, e => e.date) : outlook.events.reduce((m, e) => m.set(e.date, [...(m.get(e.date) || []), e]), new Map());
+  const moves = steps.map((d, n) => ({ ...d, delta: n ? d.balance - steps[n - 1].balance : 0 })).filter(d => d.i && d.delta).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  if (!narrow) {
+    for (const d of moves) {
+      if (d.date === lowAt.date) continue;
+      const names = (byDay.get(d.date) || []).filter(e => e.type !== 'transfer').sort((a, b) => b.amount_cents - a.amount_cents).map(eventLabel);
+      if (!names.length) continue;
+      const label = names[0].length > 24 ? names[0].slice(0, 23) + '…' : names[0];
+      place(label + (names.length > 1 ? ` e mais ${names.length - 1}` : ''), 'mark', around(x(d.i), y(d.balance)), true);
+    }
+  }
+  for (let v = Math.ceil(min / unit) * unit; v <= max; v += unit) {
+    if (v) place(compactMoney(v), 'tick', w => [[width - w, y(v) - 5]]);
+  }
+
+  // Datas do eixo: hoje e o último dia sempre; as outras só onde couberem.
+  const axis = height - 8;
+  const date = (i, text, cls = '') => place(text, cls, w => [[Math.max(0, Math.min(width - w, x(i) - w / 2)), axis]], cls === 'mark');
+  date(0, 'Hoje', 'mark');
+  date(total, dayMonth(end));
+  if (lowAt.i) date(lowAt.i, dayMonth(lowAt.date), 'mark low' + short);
+  for (const d of moves) if (d.date !== lowAt.date && d.i !== total) {
+    const before = taken.length;
+    if (date(d.i, dayMonth(d.date))) Object.assign(taken[before], { x: taken[before].x - 6, w: taken[before].w + 12 });
+  }
+
+  for (const d of steps) {
+    const isLow = d.date === lowAt.date;
+    chart.append(svg('circle', { cx: Math.max(6, x(d.i)), cy: y(d.balance), r: isLow ? 6.5 : 5, class: 'dot' + (isLow ? ' low' + short : d.i ? '' : ' now') }));
+  }
+
+  // Passar o dedo, o mouse ou as setas mostra o saldo e o que acontece naquele dia.
+  const cursor = svg('line', { y1: top, y2: floor, class: 'cursor', visibility: 'hidden' });
+  const tip = el('div', undefined, 'day-tip');
+  tip.hidden = true;
+  chart.append(cursor);
+  let current = 0;
+  const show = i => {
+    current = Math.max(0, Math.min(total, i));
+    const day = addDays(start, current);
+    const at = steps.filter(d => d.i <= current).at(-1);
+    const events = byDay.get(day) || [];
+    tip.replaceChildren(el('span', dayMonthLong(day)), el('b', money(at.balance)));
+    for (const e of events.slice(0, 4)) {
+      const line = el('span');
+      line.append(el('i', eventLabel(e)), el('i', eventAmount(e)));
+      tip.append(line);
+    }
+    if (events.length > 4) tip.append(el('span', `e mais ${events.length - 4}`));
+    tip.hidden = false;
+    tip.style.left = Math.max(0, Math.min(width - 230, x(current) + (x(current) > width / 2 ? -242 : 12))) + 'px';
+    cursor.setAttribute('x1', x(current));
+    cursor.setAttribute('x2', x(current));
+    cursor.setAttribute('visibility', 'visible');
+  };
+  const hide = () => { tip.hidden = true; cursor.setAttribute('visibility', 'hidden'); };
+  chart.onpointermove = chart.onpointerdown = e => show(Math.round((e.clientX - chart.getBoundingClientRect().left) / width * total));
+  chart.onpointerleave = chart.onblur = hide;
+  chart.onkeydown = e => {
+    if (e.key === 'Escape') return hide();
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    show(current + (e.key === 'ArrowRight' ? 1 : -1));
+  };
+  root.replaceChildren(chart, tip);
+}
+
+function renderDayLine(outlook, start, end) {
+  dayLine = { outlook, start, end };
+  drawDayLine();
+}
+
+let drawnWidth = 0;
+new ResizeObserver(([entry]) => {
+  const width = Math.floor(entry.contentRect.width);
+  if (width === drawnWidth) return;
+  drawnWidth = width;
+  drawDayLine();
+}).observe($('#day-line'));
+document.fonts?.ready.then(drawDayLine);
 
 function renderCards() {
   const root = $('#card-cards');
@@ -2338,7 +2569,8 @@ function renderCards() {
   if (!doc.cards.length) {
     root.replaceChildren();
     detailRoot.hidden = true;
-    empty(root, 'Cadastre os cartões da casa', 'Ex.: Nubank — Eu, PicPay — Mãe. Informe dia de fechamento, vencimento e quanto já consta na fatura inicial.');
+    $('#cards-month-summary').textContent = '';
+    empty(root, 'Cadastre os cartões da casa', 'Informe o dia de fechamento, o de vencimento e quanto já consta na fatura atual.');
     renderCardPurchasesTable();
     return;
   }
@@ -2354,8 +2586,9 @@ function renderCards() {
   const sumRemaining = monthInvoices.reduce((s, x) => s + x.remaining, 0);
   const barSummary = $('#cards-month-summary');
   barSummary.replaceChildren(
-    el('span', `Faturas de ${monthLongText(month)}: Total ${money(sumTotal)} · Pago ${money(sumPaid)} · `),
-    el('b', `Falta pagar ${money(sumRemaining)}`, sumRemaining > 0 ? 'negative' : '')
+    document.createTextNode(`Em ${monthLongText(month)}: total de ${money(sumTotal)}, pago ${money(sumPaid)}, `),
+    el('b', sumRemaining ? `falta ${money(sumRemaining)}` : 'nada a pagar'),
+    document.createTextNode('.')
   );
 
   root.replaceChildren();
@@ -2364,78 +2597,40 @@ function renderCards() {
     const totalDebt = all.filter(i => i.card_id === c.id).reduce((s, i) => s + i.remaining, 0);
     const isSelected = c.id === selectedCardId;
 
-    const card = el('article', undefined, 'account-card credit-card selectable-card' + (isSelected ? ' is-selected' : ''));
-    card.onclick = e => {
-      if (e.target.closest('button')) return;
-      selectedCardId = c.id;
-      renderCards();
-    };
+    const open = () => { selectedCardId = c.id; renderCards(); };
+    const card = el('article', undefined, 'credit-card' + (isSelected ? ' is-selected' : ''));
+    card.onclick = e => { if (!e.target.closest('button')) open(); };
 
-    const topRow = el('div', undefined, 'panel-heading');
-    topRow.append(
-      el('span', doc.people.length > 1 ? personName(doc, c.person_id) : (c.last_four ? '•••• ' + c.last_four : 'Cartão'), 'pill done'),
-      el('span', isSelected ? 'Selecionado' : 'Clique para abrir', 'pill' + (isSelected ? ' done' : ''))
+    const head = el('div', undefined, 'card-top');
+    const title = el('h3');
+    const name = button(c.name, () => { open(); $('#card-cards .is-selected .card-name')?.focus(); }, 'card-name');
+    name.setAttribute('aria-pressed', String(isSelected));
+    title.append(name);
+    head.append(title, moreMenu(c.name, [
+      ['Compra neste cartão', () => edit('purchase', null, { card_id: c.id })],
+      ['Editar cartão', () => edit('card', c.id)],
+      ['Excluir', () => remove('cards', c.id), 'danger-text']
+    ]));
+    card.append(
+      head,
+      el('p', [doc.people.length > 1 && personName(doc, c.person_id), c.last_four && 'final ' + c.last_four].filter(Boolean).join(', ') || 'Cartão de crédito'),
+      el('div', money(det.remaining), 'amount'),
+      el('p', det.total > 0
+        ? det.remaining ? `vence em ${dayMonth(dueDate(c, month))}` + (det.paid ? `, já pagou ${money(det.paid)} de ${money(det.total)}` : `, fecha em ${dayMonth(closingDate(c, month))}`) : `Fatura de ${money(det.total)} quitada`
+        : `Nada na fatura de ${monthText(month)}`)
     );
 
-    const progressPct = det.total > 0 ? Math.min(100, Math.round((det.paid / det.total) * 100)) : 0;
-    const track = el('div', undefined, 'bar-track');
-    const fill = el('div', undefined, 'bar-fill');
-    fill.style.width = (isPrivate() ? 0 : progressPct) + '%';
-    track.append(fill);
     const usage = cardUsage(doc, c);
     const limitBox = el('div', undefined, 'limit-box');
     if (usage.limit) {
-      const lt = el('div', undefined, 'bar-track meter');
-      const lf = el('div', undefined, 'bar-fill level-' + usage.level);
-      lf.style.width = (isPrivate() ? 0 : Math.min(100, usage.pct)) + '%';
-      lt.append(lf);
-      lt.setAttribute('role', 'meter');
-      lt.setAttribute('aria-valuemin', '0');
-      lt.setAttribute('aria-valuemax', '100');
-      if (!isPrivate()) lt.setAttribute('aria-valuenow', String(Math.round(usage.pct)));
-      lt.setAttribute('aria-label', 'Limite usado');
       limitBox.append(
-        el('small', `Limite usado: ${isPrivate() ? '' : Math.round(usage.pct) + '% · '}${money(usage.used)} de ${money(usage.limit)}`, usage.level === 'over' ? 'negative' : ''),
-        lt,
-        el('small', usage.available >= 0 ? `Disponível: ${money(usage.available)}` : `Acima do limite em ${money(-usage.available)}`, 'note-inline')
+        meter(usage.pct, usage.level, 'Limite usado'),
+        el('small', usage.available >= 0 ? `${money(usage.available)} livres do limite de ${money(usage.limit)}` : `Passou do limite em ${money(-usage.available)}`, usage.level === 'over' ? 'negative' : 'note-inline')
       );
     } else {
-      limitBox.append(el('small', 'Comprometido no cartão (com parcelas futuras): ' + money(totalDebt), 'note-inline'), button('Informar limite', () => edit('card', c.id), 'text-btn'));
+      limitBox.append(el('small', `${money(totalDebt)} comprometidos, contando as próximas parcelas. `, 'note-inline'), button('Informar limite', () => edit('card', c.id), 'text-btn inline'));
     }
-
-    card.append(
-      topRow,
-      el('h3', c.name),
-      el('span', c.last_four ? '•••• ' + c.last_four : 'Sem 4 dígitos', 'card-digits'),
-      el('p', `Fatura de ${monthText(month)} · Fecha ${dateText(closingDate(c, month))} · Vence ${dateText(dueDate(c, month))}`),
-      el('div', money(det.remaining), 'amount'),
-      el('p', det.total > 0
-        ? `Total da fatura: ${money(det.total)} · Já pago: ${money(det.paid)} ${isPrivate() ? '' : `(${progressPct}%)`}`
-        : 'Nenhuma compra ou saldo nesta fatura.'),
-      track,
-      limitBox
-    );
-
-    const actions = el('div', undefined, 'actions');
-    if (det.remaining > 0) {
-      actions.append(button('Pagar fatura', () => settle({
-        type: 'card_payment',
-        source: 'invoice',
-        source_id: c.id,
-        card_id: c.id,
-        invoice_month: month,
-        description: `Fatura ${c.name} (${monthText(month)})`,
-        amount_cents: det.remaining,
-        account_id: '',
-        category: 'Fatura de cartão'
-      }), 'primary'));
-    }
-    actions.append(
-      button('+ Compra', () => edit('purchase', null, { card_id: c.id })),
-      button('Editar cartão', () => edit('card', c.id)),
-      button('Excluir', () => remove('cards', c.id), 'text-btn danger-text')
-    );
-    card.append(actions);
+    card.append(limitBox);
     root.append(card);
   }
 
@@ -2456,16 +2651,15 @@ function renderInvoiceDetail(month) {
   const header = el('div', undefined, 'panel-heading');
   const titleWrap = el('div');
   titleWrap.append(
-    el('span', 'DETALHAMENTO DA FATURA', 'eyebrow'),
-    el('h2', `${det.card.name}${det.card.last_four ? ' •••• ' + det.card.last_four : ''} · ${monthLongText(month)}`),
-    el('p', `${doc.people.length > 1 ? 'Titular: ' + personName(doc, det.card.person_id) + ' · ' : ''}Fecha ${dateText(det.closing_date)} · Vence ${dateText(det.due_date)} · Compras de ${dateText(cycleStart(det.card, month))} a ${dateText(addDays(det.closing_date, -1))}`)
+    el('h2', `Fatura ${det.card.name} de ${monthLongText(month)}`),
+    el('p', `Compras de ${dayMonth(cycleStart(det.card, month))} a ${dayMonth(addDays(det.closing_date, -1))}. Fecha em ${dayMonth(det.closing_date)} e vence em ${dayMonth(det.due_date)}.`)
   );
   const headActions = el('div', undefined, 'actions');
   headActions.append(
-    button('+ Compra neste cartão', () => edit('purchase', null, { card_id: det.card.id }), 'quiet')
+    button('Compra neste cartão', () => edit('purchase', null, { card_id: det.card.id }), 'quiet')
   );
   if (det.remaining > 0) {
-    headActions.append(button('Pagar fatura (' + money(det.remaining) + ')', () => settle({
+    headActions.append(button('Pagar fatura', () => settle({
       type: 'card_payment',
       source: 'invoice',
       source_id: det.card.id,
@@ -2480,71 +2674,66 @@ function renderInvoiceDetail(month) {
   header.append(titleWrap, headActions);
   detailRoot.append(header);
 
-  // 4-step Invoice Math Strip
+  // A conta da fatura: o que já havia + compras − pagamentos = falta pagar
   const mathGrid = el('div', undefined, 'invoice-math-grid');
   const boxes = [
-    ['Saldo inicial nesta fatura', det.opening_debt, 'Valor pré-existente cadastrado no cartão'],
-    ['+ Compras e parcelas do mês', det.purchases_total, `${det.purchases.length} lançamento(s) nesta fatura`],
-    ['− Pagamentos já feitos', det.paid, `${det.payments.length} pagamento(s) registrados`],
-    ['= Falta pagar', det.remaining, det.remaining === 0 && det.total > 0 ? 'Fatura quitada!' : `Total bruto: ${money(det.total)}`]
+    ['Já estava na fatura', det.opening_debt, 'informado no cartão'],
+    ['Mais compras e parcelas', det.purchases_total, det.purchases.length === 1 ? '1 item' : `${det.purchases.length} itens`],
+    ['Menos pagamentos', det.paid, det.payments.length === 1 ? '1 pagamento' : `${det.payments.length} pagamentos`],
+    ['Falta pagar', det.remaining, det.remaining === 0 && det.total > 0 ? 'fatura quitada' : `de ${money(det.total)}`]
   ];
   for (const [label, val, hint] of boxes) {
     const box = el('div', undefined, 'invoice-math-box');
-    box.append(el('span', label), el('strong', money(val), label.startsWith('=') && val > 0 ? 'negative' : ''), el('small', hint));
+    box.append(el('span', label), el('strong', money(val)), el('small', hint));
     mathGrid.append(box);
   }
   detailRoot.append(mathGrid);
 
-  // Columns: Purchases in this invoice + Payments in this invoice
   const cols = el('div', undefined, 'columns invoice-columns');
 
   const itemsBox = el('div');
-  itemsBox.append(el('h3', `Itens da fatura (${det.purchases.length + (det.opening_debt > 0 ? 1 : 0)})`));
+  itemsBox.append(el('h3', 'Compras'));
   if (!det.purchases.length && det.opening_debt === 0) {
-    empty(itemsBox, 'Fatura zerada neste mês', 'Nenhuma compra ou saldo inicial caiu nesta fatura.');
+    itemsBox.append(el('p', 'Nenhuma compra caiu nesta fatura.', 'empty'));
   } else {
-    const list = el('div', undefined, 'invoice-items-list');
+    const list = el('div');
     if (det.opening_debt > 0) {
       const row = el('div', undefined, 'item');
       const d = el('div', undefined, 'detail');
-      d.append(el('b', 'Saldo inicial informado no cartão'), el('small', 'Valor pré-existente · alterável em "Editar cartão"'));
-      row.append(el('div', '●', 'icon'), d, el('strong', money(det.opening_debt)), button('Editar cartão', () => edit('card', det.card.id)));
+      d.append(el('b', 'Já estava na fatura'), el('small', 'valor de antes do MONEI'));
+      row.append(el('span', '•', 'cat-badge'), d, el('strong', money(det.opening_debt)), moreMenu('valor que já estava na fatura', [['Editar cartão', () => edit('card', det.card.id)]]));
       list.append(row);
     }
     for (const p of det.purchases) {
       const row = el('div', undefined, 'item');
       const d = el('div', undefined, 'detail');
       d.append(
-        el('b', `${p.description} (${p.installment}/${p.installments})`),
-        el('small', [`Compra em ${dateText(p.date)}`, p.category || 'Compras', doc.people.length > 1 ? (p.split_people?.length > 1 ? 'dividido: ' + p.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, p.person_id)) : '', tagsText(p.tags)].filter(Boolean).join(' · '))
+        el('b', p.description + (p.installments > 1 ? ` ${p.installment}/${p.installments}` : '')),
+        el('small', [dateText(p.date), p.category || 'Compras', doc.people.length > 1 ? (p.split_people?.length > 1 ? 'dividido entre ' + p.split_people.map(id => personName(doc, id)).join(' e ') : personName(doc, p.person_id)) : '', tagsText(p.tags)].filter(Boolean).join(', '))
       );
-      const acts = el('div', undefined, 'item-actions');
-      acts.append(
-        button('Editar', () => edit('purchase', p.group_id)),
-        button('Excluir', () => deletePurchaseGroup(p.group_id), 'text-btn danger-text')
-      );
-      row.append(categoryBadge(p.category || 'Compras', 'expense'), d, el('strong', money(p.amount_cents)), acts);
+      row.append(categoryBadge(p.category || 'Compras', 'expense'), d, el('strong', money(p.amount_cents)), moreMenu(p.description, [
+        ['Editar', () => edit('purchase', p.group_id)],
+        ['Excluir', () => deletePurchaseGroup(p.group_id), 'danger-text']
+      ]));
       list.append(row);
     }
     itemsBox.append(list);
   }
 
   const payBox = el('div');
-  payBox.append(el('h3', `Pagamentos desta fatura (${det.payments.length})`));
+  payBox.append(el('h3', 'Pagamentos'));
   if (!det.payments.length) {
-    empty(payBox, 'Nenhum pagamento registrado', det.remaining > 0 ? 'Use "Pagar fatura" para registrar de qual conta saiu o dinheiro.' : 'Sem saldo pendente para pagar.');
+    payBox.append(el('p', det.remaining > 0 ? 'Nenhum ainda. Use “Pagar fatura” para dizer de qual conta saiu o dinheiro.' : 'Nada pendente.', 'empty'));
   } else {
-    const list = el('div', undefined, 'invoice-items-list');
+    const list = el('div');
     for (const e of det.payments) {
       const row = el('div', undefined, 'item');
       const d = el('div', undefined, 'detail');
-      d.append(el('b', 'Pagamento de ' + money(e.amount_cents)), el('small', `Pago em ${dateText(e.date)} · saiu de ${accountName(e.account_id)}`));
-      const acts = el('div', undefined, 'item-actions');
-      acts.append(
-        button('Editar', () => edit('entry', e.id)),
-        button('Desfazer pagamento', () => remove('entries', e.id), 'text-btn danger-text')
-      );
-      row.append(el('div', '✓', 'icon'), d, el('strong', money(e.amount_cents)), acts);
+      d.append(el('b', accountName(e.account_id)), el('small', 'pago em ' + dateText(e.date)));
+      row.append(d, el('strong', money(e.amount_cents)), moreMenu('pagamento de ' + dateText(e.date), [
+        ['Editar', () => edit('entry', e.id)],
+        ['Desfazer pagamento', () => remove('entries', e.id), 'danger-text']
+      ]));
       list.append(row);
     }
     payBox.append(list);
@@ -2586,9 +2775,7 @@ function renderCardPurchasesTable() {
   if (mode === 'grouped') {
     head.replaceChildren();
     const trHead = el('tr');
-    for (const h of ['Compra', 'Cartão / comprador', 'Parcelas', 'Período das faturas', 'Total da compra', '']) {
-      trHead.append(el('th', h));
-    }
+    for (const [h, cls] of [['Compra'], ['Cartão'], ['Parcelas'], ['Faturas'], ['Total', 'num'], ['']]) trHead.append(el('th', h, cls));
     head.append(trHead);
 
     const groups = purchaseGroups(doc).filter(g =>
@@ -2599,7 +2786,7 @@ function renderCardPurchasesTable() {
 
     if (!groups.length) {
       const tr = el('tr');
-      const td = el('td', 'Nenhuma compra encontrada neste filtro.');
+      const td = cell('Nenhuma compra encontrada neste filtro.', 'c-main');
       td.colSpan = 6;
       tr.append(td);
       rows.append(tr);
@@ -2609,30 +2796,29 @@ function renderCardPurchasesTable() {
     for (const g of groups) {
       const tr = el('tr');
       const c = doc.cards.find(x => x.id === g.card_id);
-      const desc = el('td');
-      desc.append(el('b', g.description), el('small', `${dateText(g.date)} · ${g.category}`));
-      const cardCol = el('td', c ? c.name : '—');
+      const desc = cell(undefined, 'c-main');
+      desc.append(el('b', g.description), el('small', `${dateText(g.date)}, ${g.category}`));
+      const cardCol = cell(c ? c.name : '—', 'c-hide');
       if (doc.people.length > 1) cardCol.append(el('small', 'Para ' + (g.split_people?.length > 1 ? g.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, g.person_id))));
       const period = g.first_month === g.last_month
         ? monthText(g.first_month)
-        : `${monthText(g.first_month)} → ${monthText(g.last_month)}`;
+        : `${monthText(g.first_month)} a ${monthText(g.last_month)}`;
       const parcelInfo = g.installments === 1
         ? 'À vista'
         : `${g.installments}x de ${money(g.installment_cents)}`;
-      const action = el('td');
-      action.append(
-        button('Editar', () => edit('purchase', g.group_id)),
-        button('Excluir', () => deletePurchaseGroup(g.group_id), 'text-btn danger-text')
-      );
-      tr.append(desc, cardCol, el('td', parcelInfo), el('td', period), el('td', money(g.total_cents)), action);
+      const action = cell(undefined, 'c-act num');
+      action.append(moreMenu(g.description, [
+        ['Editar', () => edit('purchase', g.group_id)],
+        ['Excluir', () => deletePurchaseGroup(g.group_id), 'danger-text']
+      ]));
+      tr.append(desc, cardCol, cell(parcelInfo, 'c-date'), cell(period, 'c-hide'), cell(money(g.total_cents), 'num c-val strong'), action,
+        cell(`${c?.name || ''}, ${g.first_month === g.last_month ? 'fatura de ' + period : 'faturas de ' + period}`, 'c-wide phone-only'));
       rows.append(tr);
     }
   } else {
     head.replaceChildren();
     const trHead = el('tr');
-    for (const h of ['Compra', 'Cartão / comprador', 'Parcela', 'Fatura', 'Valor', '']) {
-      trHead.append(el('th', h));
-    }
+    for (const [h, cls] of [['Compra'], ['Cartão'], ['Parcela'], ['Fatura'], ['Valor', 'num'], ['']]) trHead.append(el('th', h, cls));
     head.append(trHead);
 
     const list = [...doc.purchases].filter(p =>
@@ -2643,7 +2829,7 @@ function renderCardPurchasesTable() {
 
     if (!list.length) {
       const tr = el('tr');
-      const td = el('td', 'Nenhuma parcela encontrada neste filtro.');
+      const td = cell('Nenhuma parcela encontrada neste filtro.', 'c-main');
       td.colSpan = 6;
       tr.append(td);
       rows.append(tr);
@@ -2653,16 +2839,17 @@ function renderCardPurchasesTable() {
     for (const p of list) {
       const tr = el('tr');
       const c = doc.cards.find(x => x.id === p.card_id);
-      const desc = el('td');
-      desc.append(el('b', p.description), el('small', `${dateText(p.date)} · ${p.category || 'Compras'}`));
-      const cardCol = el('td', c ? c.name : '—');
+      const desc = cell(undefined, 'c-main');
+      desc.append(el('b', p.description), el('small', `${dateText(p.date)}, ${p.category || 'Compras'}`));
+      const cardCol = cell(c ? c.name : '—', 'c-hide');
       if (doc.people.length > 1) cardCol.append(el('small', 'Para ' + personName(doc, p.person_id)));
-      const action = el('td');
-      action.append(
-        button('Editar', () => edit('purchase', p.group_id)),
-        button('Excluir', () => deletePurchaseGroup(p.group_id), 'text-btn danger-text')
-      );
-      tr.append(desc, cardCol, el('td', `${p.installment}/${p.installments}`), el('td', monthText(p.invoice_month)), el('td', money(p.amount_cents)), action);
+      const action = cell(undefined, 'c-act num');
+      action.append(moreMenu(p.description, [
+        ['Editar compra', () => edit('purchase', p.group_id)],
+        ['Excluir compra', () => deletePurchaseGroup(p.group_id), 'danger-text']
+      ]));
+      tr.append(desc, cardCol, cell(`${p.installment}/${p.installments}`, 'c-date'), cell(monthText(p.invoice_month), 'c-hide'), cell(money(p.amount_cents), 'num c-val strong'), action,
+        cell(`${c?.name || ''}, fatura de ${monthText(p.invoice_month)}`, 'c-wide phone-only'));
       rows.append(tr);
     }
   }
@@ -2690,32 +2877,35 @@ function renderDebts() {
   }
   for (const d of doc.debts) {
     const info = debtInfo(doc, d);
-    const card = el('article', undefined, 'account-card debt-card');
-    const head = el('div', undefined, 'panel-heading');
-    head.append(el('h3', d.name), el('span', info.remaining ? `${Math.round(info.pct)}% quitado` : 'Quitada ✓', 'pill' + (info.remaining ? '' : ' done')));
-    card.append(head, el('p', info.remaining ? 'Falta pagar' : 'Dívida quitada'), el('div', money(info.remaining), 'amount'));
-    card.append(meter(info.pct, info.remaining ? 'ok' : 'done', 'Quanto da dívida já foi pago'));
+    const card = el('article', undefined, 'block debt-card');
+    const side = el('div'), body = el('div');
+    side.append(
+      el('h3', d.name),
+      el('div', money(info.remaining), 'amount'),
+      el('p', info.remaining ? `falta pagar de ${money(d.principal_cents)}` : 'Dívida quitada')
+    );
+    body.append(meter(info.pct, info.remaining ? 'ok' : 'done', 'Quanto da dívida já foi pago'));
     const facts = el('div', undefined, 'facts');
     const fact = (label, value, cls = '') => { const f = el('div', undefined, cls); f.append(el('small', label), el('b', value)); facts.append(f); };
-    fact('Pago até agora', `${money(info.paid)} de ${money(d.principal_cents)}`);
+    fact('Já pagou', money(info.paid) + (isPrivate() ? '' : ` (${Math.round(info.pct)}%)`));
     fact('Parcela mensal', money(d.monthly_cents));
     if (info.remaining) {
-      fact('Próximo vencimento', info.nextDue ? (info.overdueSince ? `Atrasado desde ${dateText(info.overdueSince)} (parcela de ${monthText(info.nextMonth)})` : `${dateText(info.nextDue)} · parcela de ${monthText(info.nextMonth)}`) : 'Pagamentos já agendados', info.overdueSince ? 'late' : '');
+      fact('Próximo vencimento', info.nextDue ? (info.overdueSince ? `Atrasado desde ${dateText(info.overdueSince)}` : dateText(info.nextDue)) : 'Já agendado', info.overdueSince ? 'late' : '');
       fact('Parcelas restantes', info.neverEnds ? '—' : String(info.interestMonths ?? info.installmentsLeft));
-      fact('Termina em', info.neverEnds ? 'Não termina: a parcela não cobre os juros' : info.payoff ? monthLongText(info.payoff.slice(0, 7)) + (d.interest_bp ? ' (estimado com juros)' : '') : '—', info.neverEnds ? 'late' : '');
-      if (d.interest_bp) fact('Juros', `${amountText(d.interest_bp)}% ao mês${info.totalWithInterest ? ' · total estimado ' + money(info.totalWithInterest) : ''}`);
+      fact('Termina em', info.neverEnds ? 'Não termina: a parcela não cobre os juros' : info.payoff ? monthLongText(info.payoff.slice(0, 7)) + (d.interest_bp ? ' (estimado)' : '') : '—', info.neverEnds ? 'late' : '');
+      if (d.interest_bp) fact('Juros', `${amountText(d.interest_bp)}% ao mês${info.totalWithInterest ? ', total estimado ' + money(info.totalWithInterest) : ''}`);
     }
-    card.append(facts);
+    body.append(facts);
     if (info.payments.length) {
       const list = el('details', undefined, 'debt-payments');
       list.append(el('summary', `Pagamentos registrados (${info.payments.length})`));
       for (const e of [...info.payments].reverse()) {
         const line = el('div', undefined, 'report-line');
-        line.append(el('span', `${dateText(e.date)} · parcela de ${monthText(e.installment_month)}${e.status === 'planned' ? ' · previsto' : ''}`), el('b', money(e.amount_cents)));
+        line.append(el('span', `${dateText(e.date)}, parcela de ${monthText(e.installment_month)}${e.status === 'planned' ? ' (previsto)' : ''}`), el('b', money(e.amount_cents)));
         line.append(button('Editar', () => edit('entry', e.id)));
         list.append(line);
       }
-      card.append(list);
+      body.append(list);
     }
     const actions = el('div', undefined, 'actions');
     if (info.remaining) {
@@ -2724,8 +2914,12 @@ function renderDebts() {
         amount_cents: Math.min(info.remaining, d.monthly_cents), date: today(), debt_month: info.nextMonth
       }), 'primary'));
     }
-    actions.append(button('Editar', () => edit('debt', d.id)), button('Excluir', () => remove('debts', d.id), 'text-btn danger-text'));
-    card.append(actions);
+    actions.append(moreMenu(d.name, [
+      ['Editar', () => edit('debt', d.id)],
+      ['Excluir', () => remove('debts', d.id), 'danger-text']
+    ]));
+    side.append(actions);
+    card.append(side, body);
     root.append(card);
   }
 }
@@ -2743,11 +2937,11 @@ function renderRules() {
     const row = el('div', undefined, 'item');
     const detail = el('div', undefined, 'detail');
     const next = ruleOccurrences(r, today(), addMonths(today(), 13)).find(w => !doc.entries.some(e => e.rule_id === r.id && e.scheduled_date === w));
-    detail.append(el('b', r.name), el('small', [`todo dia ${ruleDay(r)}`, r.category, accountName(r.account_id), r.end_date ? 'até ' + dateText(r.end_date) : '', next ? 'próxima: ' + dateText(next) : 'sem próximas'].filter(Boolean).join(' · ')));
-    row.append(categoryBadge(r.category, r.type), detail, el('strong', signedMoney((r.type === 'income' ? 1 : -1) * r.amount_cents), r.type === 'income' ? 'amount-pos' : 'amount-neg'));
-    const actions = el('div', undefined, 'item-actions');
-    actions.append(button('Editar', () => edit('rule', r.id)), button('Excluir', () => remove('rules', r.id), 'text-btn danger-text'));
-    row.append(actions);
+    detail.append(el('b', r.name), el('small', [`todo dia ${ruleDay(r)}`, accountName(r.account_id), r.end_date ? 'até ' + dateText(r.end_date) : '', next ? 'próxima em ' + dayMonth(next) : 'sem próximas'].filter(Boolean).join(', ')));
+    row.append(categoryBadge(r.category, r.type), detail, el('strong', signedMoney((r.type === 'income' ? 1 : -1) * r.amount_cents), r.type === 'income' ? 'amount-pos' : ''), moreMenu(r.name, [
+      ['Editar', () => edit('rule', r.id)],
+      ['Excluir', () => remove('rules', r.id), 'danger-text']
+    ]));
     return row;
   };
   for (const r of active) root.append(line(r));
@@ -2777,23 +2971,23 @@ function renderBudgets() {
     return;
   }
   for (const row of rows) {
-    const card = el('article', undefined, 'budget-card level-' + row.level);
-    const heading = el('div', undefined, 'panel-heading');
-    const title = el('h3');
-    title.append(categoryBadge(row.category, 'expense'), document.createTextNode(' ' + row.category));
-    const status = { ok: 'Dentro do limite', warn: 'Perto do limite', full: 'Limite atingido', over: 'Passou do limite' }[row.level];
-    heading.append(title, el('span', status, 'pill level-' + row.level));
-    const actions = el('div', undefined, 'actions');
-    actions.append(button('Editar', () => edit('budget', row.id)), button('Excluir', () => remove('budgets', row.id), 'text-btn danger-text'));
-    card.append(
-      heading,
-      el('p', `${money(row.spent)} de ${money(row.available)}${isPrivate() ? '' : ` (${Math.round(row.pct)}%)`}`),
-      meter(row.pct, row.level, 'Uso do orçamento'),
-      el('p', row.remaining >= 0 ? 'Ainda pode gastar: ' + money(row.remaining) : 'Passou em ' + money(-row.remaining), row.remaining < 0 ? 'negative' : ''),
-      el('small', [row.carry ? `Inclui ${money(row.carry)} que sobrou do mês anterior` : '', row.rollover ? 'Sobra acumula para o próximo mês' : ''].filter(Boolean).join(' · '), 'note-inline'),
-      actions
+    const line = el('div', undefined, 'budget-row');
+    const name = el('span', undefined, 'name');
+    name.append(categoryBadge(row.category, 'expense'), el('b', row.category));
+    const status = { ok: '', warn: 'Perto do limite', full: 'Limite atingido', over: 'Passou do limite' }[row.level];
+    if (status) name.append(el('span', status, 'pill level-' + row.level));
+    const notes = [row.remaining >= 0 ? `ainda pode gastar ${money(row.remaining)}` : `passou em ${money(-row.remaining)}`, row.carry ? `inclui ${money(row.carry)} que sobrou do mês anterior` : '', row.rollover ? 'a sobra acumula' : ''].filter(Boolean).join(', ');
+    line.append(
+      name,
+      el('b', `${money(row.spent)} de ${money(row.available)}`, 'spent'),
+      moreMenu('orçamento de ' + row.category, [
+        ['Editar', () => edit('budget', row.id)],
+        ['Excluir', () => remove('budgets', row.id), 'danger-text']
+      ]),
+      meter(row.pct, row.level, 'Uso do orçamento de ' + row.category),
+      el('small', notes, row.remaining < 0 ? 'negative' : 'note-inline')
     );
-    root.append(card);
+    root.append(line);
   }
 }
 
@@ -2819,7 +3013,7 @@ function goalHistory(goal) {
   box.append(el('summary', `Movimentos (${goal.contributions.length})`));
   for (const c of [...goal.contributions].sort((a, b) => b.date.localeCompare(a.date))) {
     const line = el('div', undefined, 'report-line');
-    line.append(el('span', `${dateText(c.date)} · ${c.amount_cents > 0 ? 'guardado' : 'retirado'}`), el('b', signedMoney(c.amount_cents)), button('Excluir', () => removeGoalMove(goal.id, c.id), 'text-btn danger-text'));
+    line.append(el('span', `${dateText(c.date)}, ${c.amount_cents > 0 ? 'guardado' : 'retirado'}`), el('b', signedMoney(c.amount_cents)), button('Excluir', () => removeGoalMove(goal.id, c.id), 'text-btn danger-text'));
     box.append(line);
   }
   return box;
@@ -2848,28 +3042,28 @@ function renderGoals() {
   }
   for (const g of doc.goals) {
     const info = goalInfo(g);
-    const card = el('article', undefined, 'goal-card');
+    const card = el('article', undefined, 'block goal-card');
     card.style.setProperty('--goal-color', g.color || 'var(--accent)');
-    const head = el('div', undefined, 'panel-heading');
-    head.append(el('h3', g.name), el('span', info.done ? 'Concluída 🎉' : `${Math.round(info.pct)}%`, 'pill' + (info.done ? ' done' : '')));
-    const ring = meter(info.pct, info.done ? 'done' : 'goal', 'Progresso da meta');
-    const lines = [
-      `${money(info.saved)} guardados de ${money(g.target_cents)}`,
-      info.done ? 'Meta alcançada!' : `Faltam ${money(info.missing)}`
-    ];
-    let suggestion = '';
-    if (!info.done && g.deadline) suggestion = info.late ? `O prazo (${dateText(g.deadline)}) já chegou. Faltam ${money(info.missing)}.` : `Para chegar até ${monthLongText(g.deadline.slice(0, 7))}: guarde ${money(info.monthly)} por mês: ${info.monthsLeft} ${info.monthsLeft === 1 ? 'aporte mensal' : 'aportes mensais'} (${info.monthsLeft === 1 ? monthText(info.firstMonth) : 'de ' + monthText(info.firstMonth) + ' a ' + monthText(info.lastMonth)}).`;
-    else if (!info.done) suggestion = 'Sem prazo definido. Edite a meta e escolha uma data para ver quanto guardar por mês.';
+    const side = el('div'), body = el('div');
+    side.append(el('h3', g.name), el('div', money(info.saved), 'amount'), el('p', `guardados de ${money(g.target_cents)}`));
+    let suggestion = 'Sem prazo. Edite a meta e escolha uma data para ver quanto guardar por mês.';
+    if (info.done) suggestion = 'Meta alcançada!';
+    else if (g.deadline && info.late) suggestion = `O prazo (${dateText(g.deadline)}) já chegou. Faltam ${money(info.missing)}.`;
+    else if (g.deadline) suggestion = `Faltam ${money(info.missing)}. Para chegar até ${monthLongText(g.deadline.slice(0, 7))}, guarde ${money(info.monthly)} por mês: ${info.monthsLeft === 1 ? '1 vez, em ' + monthText(info.firstMonth) : `${info.monthsLeft} vezes, de ${monthText(info.firstMonth)} a ${monthText(info.lastMonth)}`}.`;
     const actions = el('div', undefined, 'actions');
-    if (!info.done) actions.append(button('Guardar dinheiro', () => edit('goalmove', null, { goal_id: g.id, direction: 'in', amount_cents: info.monthly || undefined }), 'primary'));
+    if (!info.done) actions.append(button('Guardar dinheiro', () => edit('goalmove', null, { goal_id: g.id, direction: 'in', amount_cents: info.monthly || undefined }), 'quiet'));
     if (info.saved > 0) actions.append(button('Retirar', () => edit('goalmove', null, { goal_id: g.id, direction: 'out' })));
-    actions.append(button('Editar', () => edit('goal', g.id)), button('Excluir', () => remove('goals', g.id), 'text-btn danger-text'));
-    card.append(head, el('div', money(info.saved), 'amount'), ring, el('p', lines.join(' · ')), el('p', suggestion, 'goal-suggestion' + (info.late ? ' negative' : '')), actions);
-    if (g.contributions?.length) card.append(goalHistory(g));
+    actions.append(moreMenu(g.name, [
+      ['Editar', () => edit('goal', g.id)],
+      ['Excluir', () => remove('goals', g.id), 'danger-text']
+    ]));
+    body.append(meter(info.pct, info.done ? 'done' : 'goal', 'Progresso da meta'), el('p', suggestion, 'goal-suggestion' + (info.late ? ' negative' : '')), actions);
+    if (g.contributions?.length) body.append(goalHistory(g));
+    card.append(side, body);
     root.append(card);
   }
   const reserved = goalsReserved(doc);
-  if (reserved) root.append(el('p', `Somando as metas, ${money(reserved)} do seu dinheiro está reservado. Esse valor continua nas suas contas; a meta só ajuda a não gastar sem querer.`, 'note full-row'));
+  if (reserved) root.append(el('p', `Somando as metas, ${money(reserved)} do seu dinheiro estão reservados. Esse valor continua nas suas contas; a meta só ajuda a não gastar sem querer.`, 'note'));
 }
 
 function entryTitle(e) {
@@ -2890,16 +3084,21 @@ function renderReport() {
   const end = addDays(shiftMonth(month, 1) + '-01', -1);
   $('#print-period').textContent = monthLongText(month) + ' · gerado em ' + dateText(today());
 
-  const compare = (now, before) => before > 0 ? percentText((now - before) / before * 100) + ' vs mês anterior' : now > 0 ? signedMoney(now - before) + ' vs mês anterior (que estava zerado)' : '';
+  const compare = (now, before) => {
+    if (isPrivate() || (!before && !now)) return '';
+    if (!before) return 'o mês anterior estava zerado';
+    const pct = Math.round((now - before) / before * 100);
+    return pct ? moreOrLess(pct) + ' que no mês anterior' : 'igual ao mês anterior';
+  };
   const accounts = person ? doc.accounts.filter(a => a.person_id === person) : doc.accounts;
   const endTotal = accounts.reduce((s, a) => s + balance(doc, a, end), 0);
   const endFree = accounts.filter(a => a.kind !== 'benefit').reduce((s, a) => s + balance(doc, a, end), 0);
   $('#report-metrics').replaceChildren(
-    metric('Entradas', r.income, 'Dinheiro que entrou', false, compare(r.income, prevR.income), true),
-    metric('Saídas', -r.expense, 'Gastos + parcelas do cartão', false, compare(r.expense, prevR.expense), true),
-    metric('Resultado do mês', r.result, r.result >= 0 ? 'Sobrou dinheiro' : 'Gastou mais do que entrou', false, '', true),
-    metric('Saldo no fim do mês', endTotal, `Todas as contas em ${shortDate(end)}, com VR`),
-    metric('Dinheiro livre no fim do mês', endFree, 'Mesmo saldo, sem o VR')
+    metric('Entradas', r.income, 'dinheiro que entrou', compare(r.income, prevR.income), true),
+    metric('Saídas', -r.expense, 'gastos e parcelas do cartão', compare(r.expense, prevR.expense), true),
+    metric('Resultado do mês', r.result, r.result >= 0 ? 'sobrou dinheiro' : 'gastou mais do que entrou', '', true),
+    metric('Saldo no fim do mês', endTotal, `todas as contas em ${shortDate(end)}, com VR`),
+    metric('Dinheiro livre no fim do mês', endFree, 'mesmo saldo, sem o VR')
   );
 
   // Comparativo mês a mês
@@ -2909,11 +3108,10 @@ function renderReport() {
   if (rows.every(x => !x.income && !x.expense)) {
     empty(compareRoot, 'Ainda sem histórico', 'Quando houver lançamentos em mais de um mês, o comparativo aparece aqui.');
   } else {
-    const wrap = el('div', undefined, 'table-wrap');
-    const t = el('table', undefined, 'compare-table');
-    const head = el('tr');
-    for (const h of ['Mês', 'Entradas', 'Saídas', 'Resultado', 'Variação das saídas', '']) head.append(el('th', h));
-    t.append(head);
+    const t = el('table', undefined, 'stack compare-table');
+    const head = el('thead'), headRow = el('tr'), body = el('tbody');
+    for (const [h, cls] of [['Mês'], ['Entradas', 'num'], ['Saídas', 'num'], ['Resultado', 'num'], ['Variação das saídas', 'num'], ['', 'mini-bars']]) headRow.append(el('th', h, cls));
+    head.append(headRow);
     const max = Math.max(1, ...rows.map(x => Math.max(x.income, x.expense)));
     for (const x of rows) {
       const tr = el('tr', undefined, x.month === month ? 'current' : '');
@@ -2922,21 +3120,27 @@ function renderReport() {
       const diff = x.expenseDiff;
       const changeText = change !== null ? percentText(change) : diff ? signedMoney(diff) : '—';
       const changeTone = change !== null ? change : diff || 0;
-      const changeCell = el('td', changeText, changeTone > 0 ? 'amount-neg' : changeTone < 0 ? 'amount-pos' : 'amount-neutral');
-      const bars = el('td', undefined, 'mini-bars');
+      const bars = cell(undefined, 'mini-bars c-hide');
       if (!isPrivate()) {
-        const inBar = el('span', '', 'mini in');
-        inBar.style.width = (x.income / max * 100) + '%';
-        const outBar = el('span', '', 'mini out');
-        outBar.style.width = (x.expense / max * 100) + '%';
-        bars.append(inBar, outBar);
+        for (const [kind, value] of [['in', x.income], ['out', x.expense]]) {
+          const bar = el('span', '', 'mini ' + kind);
+          bar.style.width = (value / max * 100) + '%';
+          bars.append(bar);
+        }
       }
-      const tone = v => v > 0 ? 'amount-pos' : v < 0 ? 'amount-neg' : 'amount-neutral';
-      tr.append(el('td', monthLongText(x.month)), el('td', signedMoney(x.income), tone(x.income)), el('td', signedMoney(-x.expense), tone(-x.expense)), el('td', signedMoney(x.result), tone(x.result)), changeCell, bars);
-      t.append(tr);
+      tr.append(
+        cell(monthLongText(x.month), 'c-main'),
+        cell(signedMoney(x.income), 'num c-hide' + (x.income ? ' amount-pos' : ' amount-neutral')),
+        cell(signedMoney(-x.expense), 'num c-hide'),
+        cell(signedMoney(x.result), 'num c-val strong' + (x.result < 0 ? ' negative' : '')),
+        cell(changeText, 'num c-hide ' + (changeTone < 0 ? 'amount-pos' : changeTone ? '' : 'amount-neutral')),
+        bars,
+        cell(`entraram ${money(x.income)}, saíram ${money(x.expense)}${changeTone ? ` (${changeText})` : ''}`, 'c-wide phone-only')
+      );
+      body.append(tr);
     }
-    wrap.append(t);
-    compareRoot.append(wrap, el('p', 'Variação das saídas: vermelho = gastou mais que no mês anterior; verde = gastou menos.', 'note'));
+    t.append(head, body);
+    compareRoot.append(t, el('p', 'Barra verde: entradas. Barra cinza: saídas.', 'note bars-note'));
   }
 
   drawCategories($('#report-categories'), r);
@@ -2947,11 +3151,11 @@ function renderReport() {
   const biggest = r.entries.filter(e => e.type === 'expense').sort((a, b) => b.amount_cents - a.amount_cents)[0];
   for (const [label, value] of [
     ['Entradas', signedMoney(r.income)],
-    ['Saídas (gastos + parcelas)', signedMoney(-r.expense)],
+    ['Saídas (gastos e parcelas)', signedMoney(-r.expense)],
     ['Resultado', signedMoney(r.result)],
-    ['Faturas pagas no mês (pela data do pagamento; as compras já contam nas parcelas)', money(r.cardPayments)],
+    ['Faturas pagas (as compras já contam nas saídas)', money(r.cardPayments)],
     ['Maior categoria', r.categories[0]?.[0] || '—'],
-    ['Maior gasto', biggest ? `${entryTitle(biggest)} · ${money(biggest.amount_cents)}` : '—'],
+    ['Maior gasto', biggest ? `${entryTitle(biggest)}, ${money(biggest.amount_cents)}` : '—'],
     ['Lançamentos no mês', String(r.entries.length)]
   ]) {
     const line = el('div', undefined, 'report-line');
@@ -2969,13 +3173,15 @@ function renderReport() {
   for (const e of filteredEntries) {
     const tr = el('tr');
     const sign = e.type === 'income' ? 1 : e.type === 'transfer' ? 0 : -1;
-    const who = e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id);
-    tr.append(el('td', dateText(e.date)), el('td', entryTitle(e)));
-    if (household) tr.append(el('td', who));
+    const who = e.split_people?.length > 1 ? 'dividido entre ' + e.split_people.map(id => personName(doc, id)).join(' e ') : personName(doc, e.person_id);
+    const main = cell(undefined, 'c-main');
+    main.append(el('b', entryTitle(e)), el('small', [e.category, household && who].filter(Boolean).join(', ') || entryKind(e), 'phone-only'));
+    tr.append(cell(dateText(e.date), 'c-date'), main);
+    if (household) tr.append(cell(who, 'c-hide'));
     tr.append(
-      el('td', e.type === 'income' || e.type === 'expense' ? e.category || '—' : '—'),
-      el('td', entryKind(e)),
-      el('td', sign === 0 ? '⇄ ' + money(e.amount_cents) : signedMoney(sign * e.amount_cents), sign > 0 ? 'amount-pos' : sign < 0 ? 'amount-neg' : 'amount-neutral')
+      cell(e.type === 'income' || e.type === 'expense' ? e.category || '—' : '—', 'c-hide'),
+      cell(entryKind(e), 'c-hide'),
+      cell(sign === 0 ? money(e.amount_cents) : signedMoney(sign * e.amount_cents), 'num c-val strong ' + (sign > 0 ? 'amount-pos' : sign < 0 ? '' : 'amount-neutral'))
     );
     $('#report-rows').append(tr);
   }
@@ -3011,7 +3217,7 @@ function personSpending(container, rows) {
     const track = el('div', undefined, 'bar-track');
     const bar = el('div', undefined, 'bar-fill');
     bar.style.width = isPrivate() ? '0%' : amount / max * 100 + '%';
-    bar.style.background = person?.color || 'var(--green)';
+    bar.style.background = person?.color || 'var(--accent)';
     track.append(bar);
     content.append(line, track);
     row.append(avatar, content);
@@ -3025,25 +3231,26 @@ function renderPeople() {
   const month = $('#overview-month').value;
   const r = report(doc, month);
   for (const person of doc.people) {
-    const card = el('article', undefined, 'person-card');
-    const avatar = el('div', person.name.slice(0, 2).toUpperCase(), 'avatar large');
+    const row = el('div', undefined, 'item');
+    const avatar = el('div', person.name.slice(0, 2).toUpperCase(), 'avatar');
     avatar.style.setProperty('--person-color', person.color);
-    const info = el('div');
-    info.append(el('h3', person.name), el('p', `${doc.accounts.filter(a => a.person_id === person.id).length} conta(s) · ${doc.cards.filter(c => c.person_id === person.id).length} cartão(ões)`));
+    const accounts = doc.accounts.filter(a => a.person_id === person.id).length, cards = doc.cards.filter(c => c.person_id === person.id).length;
+    const detail = el('div', undefined, 'detail');
+    detail.append(el('b', person.name), el('small', `${accounts} ${accounts === 1 ? 'conta' : 'contas'}, ${cards} ${cards === 1 ? 'cartão' : 'cartões'}`));
     const amount = r.byPerson.find(p => p[0] === person.id)?.[1] || 0;
-    const actions = el('div', undefined, 'actions');
-    actions.append(
-      button('Editar', () => edit('person', person.id)),
-      button('Ver gastos', () => {
+    const value = el('div', undefined, 'num person-value');
+    value.append(el('strong', money(amount), 'big'), el('small', 'em ' + monthText(month), 'note-inline'));
+    row.append(avatar, detail, value, moreMenu(person.name, [
+      ['Ver gastos', () => {
         $('#report-person').value = person.id;
         $('#report-month').value = $('#overview-month').value;
         view('reports');
         render();
-      }),
-      button('Excluir', () => remove('people', person.id), 'text-btn danger-text')
-    );
-    card.append(avatar, info, el('strong', money(amount), 'person-total'), el('small', 'Gastos em ' + monthText(month)), actions);
-    root.append(card);
+      }],
+      ['Editar', () => edit('person', person.id)],
+      ['Excluir', () => remove('people', person.id), 'danger-text']
+    ]));
+    root.append(row);
   }
   $('#household-mode').textContent = doc.people.length === 1
     ? 'Modo individual: só o seu perfil. Não precisa cadastrar mais ninguém.'
@@ -3055,12 +3262,12 @@ function renderPeople() {
   const balancesRoot = $('#household-balances');
   balancesRoot.replaceChildren();
   const pairs = householdBalances(doc);
-  if (!pairs.length) empty(balancesRoot, 'Tudo acertado ✓', 'Ninguém deve nada para ninguém pelos lançamentos registrados.');
+  if (!pairs.length) empty(balancesRoot, 'Tudo acertado', 'Ninguém deve nada para ninguém pelos lançamentos registrados.');
   for (const pair of pairs) {
-    const row = el('div', undefined, 'item');
+    const row = el('div', undefined, 'item pair-row');
     const detail = el('div', undefined, 'detail');
-    detail.append(el('b', `${personName(doc, pair.from)} deve para ${personName(doc, pair.to)}`), el('small', 'Pelos gastos pagos por um e consumidos pelo outro, já descontados os acertos.'));
-    row.append(el('div', '⇄', 'icon'), detail, el('strong', money(pair.amount)), button('Registrar acerto', () => edit('settlement', null, { from_id: pair.from, to_id: pair.to, amount_cents: pair.amount }), 'text-btn strong'));
+    detail.append(el('b', `${personName(doc, pair.from)} deve para ${personName(doc, pair.to)}`), el('small', 'já descontados os acertos'));
+    row.append(detail, el('strong', money(pair.amount)), button('Registrar acerto', () => edit('settlement', null, { from_id: pair.from, to_id: pair.to, amount_cents: pair.amount }), 'quiet small'));
     balancesRoot.append(row);
   }
   const list = $('#settlement-list');
@@ -3069,7 +3276,7 @@ function renderPeople() {
   if (!settlements.length) list.append(el('p', 'Nenhum acerto registrado ainda.', 'note'));
   for (const s of settlements.slice(0, 20)) {
     const row = el('div', undefined, 'report-line');
-    row.append(el('span', `${dateText(s.date)} · ${personName(doc, s.from_id)} pagou ${personName(doc, s.to_id)}${s.note ? ' · ' + s.note : ''}`), el('b', money(s.amount_cents)));
+    row.append(el('span', `${dateText(s.date)}, ${personName(doc, s.from_id)} pagou ${personName(doc, s.to_id)}${s.note ? ' (' + s.note + ')' : ''}`), el('b', money(s.amount_cents)));
     row.append(button('Excluir', () => remove('settlements', s.id), 'text-btn danger-text'));
     list.append(row);
   }
@@ -3083,13 +3290,13 @@ function renderCategories() {
       const row = el('div', undefined, 'item');
       const detail = el('div', undefined, 'detail');
       const used = categoryUsage(c);
-      detail.append(el('b', c.name), el('small', used ? `${used} item(ns) usando` : 'Ainda sem uso'));
-      const actions = el('div', undefined, 'item-actions');
-      actions.append(button('Editar', () => edit('category', c.id)), button('Excluir', () => remove('categories', c.id), 'text-btn danger-text'));
-      row.append(categoryBadge(c.name, type), detail, actions);
+      detail.append(el('b', c.name), el('small', used ? `usada ${used} ${used === 1 ? 'vez' : 'vezes'}` : 'ainda sem uso'));
+      row.append(categoryBadge(c.name, type), detail, button('Editar', () => edit('category', c.id)), moreMenu(c.name, [
+        ['Excluir', () => remove('categories', c.id), 'danger-text']
+      ]));
       root.append(row);
     }
-    root.append(button('+ Nova categoria de ' + (type === 'income' ? 'entrada' : 'saída'), () => edit('category', null, { type }), 'text-btn'));
+    root.append(button('Nova categoria de ' + (type === 'income' ? 'entrada' : 'saída'), () => edit('category', null, { type }), 'text-btn'));
   }
 }
 
@@ -3141,7 +3348,7 @@ function showOnboarding() {
   const actions = el('div', undefined, 'onboarding-actions');
   const go = fn => () => { dialog.close(); fn(); };
   if (onboarding.step === 0) {
-    title.textContent = '1. Onde está seu dinheiro?';
+    title.textContent = 'Onde está seu dinheiro?';
     text.textContent = 'Cadastre a conta que você mais usa (banco, carteira digital ou dinheiro vivo) e quanto tem nela hoje. Depois você pode adicionar outras, inclusive o vale-refeição.';
     actions.append(button('Cadastrar minha primeira conta', go(() => edit('account')), 'primary'));
     const presets = el('div', undefined, 'account-presets');
@@ -3149,21 +3356,21 @@ function showOnboarding() {
     for (const [name, kind] of [['Nubank', 'bank'], ['Itaú', 'bank'], ['PicPay', 'bank'], ['Dinheiro vivo', 'cash']]) presets.append(button(name, go(() => edit('account', null, { name, kind })), 'quiet'));
     body.append(title, text, actions, presets);
   } else if (onboarding.step === 1) {
-    title.textContent = '2. Você usa cartão de crédito?';
+    title.textContent = 'Você usa cartão de crédito?';
     text.textContent = 'Com o cartão cadastrado, o MONEI separa cada compra na fatura certa e avisa quando você chega perto do limite. Se não usa, pode pular.';
-    actions.append(button('Cadastrar um cartão', go(() => edit('card')), 'primary'), button('Não uso cartão / pular', () => { onboarding.step = 2; showOnboarding(); }, 'quiet'));
+    actions.append(button('Cadastrar um cartão', go(() => edit('card')), 'primary'), button('Não uso cartão', () => { onboarding.step = 2; showOnboarding(); }, 'quiet'));
     body.append(title, text, actions);
   } else if (onboarding.step === 2) {
-    title.textContent = '3. Registre seu primeiro lançamento';
+    title.textContent = 'Registre seu primeiro lançamento';
     text.textContent = 'Um gasto de hoje, o salário que entrou ou uma conta que vai vencer. Datas futuras ficam como “previsto” e não mexem no saldo de hoje.';
-    actions.append(button('− Registrar um gasto', go(() => edit('entry', null, { type: 'expense' })), 'primary'), button('+ Registrar uma entrada', go(() => edit('entry', null, { type: 'income' })), 'quiet'));
-    if (doc.cards.length) actions.append(button('▰ Compra no cartão', go(() => edit('purchase')), 'quiet'));
+    actions.append(button('Registrar um gasto', go(() => edit('entry', null, { type: 'expense' })), 'primary'), button('Registrar uma entrada', go(() => edit('entry', null, { type: 'income' })), 'quiet'));
+    if (doc.cards.length) actions.append(button('Compra no cartão', go(() => edit('purchase')), 'quiet'));
     actions.append(button('Pular', () => { onboarding.step = 3; showOnboarding(); }, 'text-btn'));
     body.append(title, text, actions);
   } else {
-    title.textContent = '4. Onde guardar seus dados?';
+    title.textContent = 'Onde guardar seus dados?';
     text.textContent = 'O mais seguro é salvar num arquivo do seu PC: cada alteração é gravada sozinha e uma cópia datada fica guardada a cada salvamento.';
-    const warn = el('p', '⚠️ Se escolher “só neste navegador”, limpar o histórico ou trocar de navegador apaga tudo.', 'warn-text');
+    const warn = el('p', 'Se escolher “só neste navegador”, limpar o histórico ou trocar de navegador apaga tudo.', 'warn-text');
     actions.append(
       button('Salvar num arquivo do PC (recomendado)', go(openStorage), 'primary'),
       button('Por enquanto, só neste navegador', () => finishOnboarding(false), 'quiet')
@@ -3206,7 +3413,7 @@ for (const id of ['editor', 'settings']) {
 }
 $('#onboarding').addEventListener('cancel', () => {
   onboarding = null;
-  if (!doc.accounts.length) notify('Quando quiser, clique em “+ Novo lançamento” para retomar o passo a passo.');
+  if (!doc.accounts.length) notify('Quando quiser, clique em “Novo lançamento” para retomar o passo a passo.');
 });
 
 // Importar extrato OFX/CSV: prévia, detecção de duplicados e sugestão de categoria.
@@ -3264,7 +3471,7 @@ function showStatement(targetId, month) {
   const label = el('label', 'De onde é esse arquivo?');
   const select = el('select');
   select.id = 'statement-target';
-  for (const [title, options] of [['Extrato da conta', doc.accounts.map(a => [a.name + (doc.people.length > 1 ? ' · ' + a.owner : ''), a.id])], ['Fatura do cartão', doc.cards.map(c => [cardLabel(doc, c), c.id])]]) {
+  for (const [title, options] of [['Extrato da conta', doc.accounts.map(a => [a.name + (doc.people.length > 1 ? ' (' + a.owner + ')' : ''), a.id])], ['Fatura do cartão', doc.cards.map(c => [cardLabel(doc, c), c.id])]]) {
     if (!options.length) continue;
     const group = document.createElement('optgroup');
     group.label = title;
@@ -3290,11 +3497,12 @@ function showStatement(targetId, month) {
   top.append(el('p', `${statementName}: ${statementRows.length} lançamento(s) encontrados. Confira a categoria sugerida. Possíveis duplicados vêm desmarcados.`, 'note'));
   body.append(top);
 
-  const wrap = el('div', undefined, 'table-wrap statement-table');
-  const table = el('table');
-  const head = el('tr');
-  for (const h of ['', 'Data', 'Descrição', 'Valor', 'Categoria', 'Situação']) head.append(el('th', h));
-  table.append(head);
+  const wrap = el('div', undefined, 'statement-table');
+  const table = el('table', undefined, 'stack');
+  const head = el('thead'), headRow = el('tr'), rows = el('tbody');
+  for (const [h, cls] of [[''], ['Data'], ['Descrição'], ['Valor', 'num'], ['Categoria'], ['Situação']]) headRow.append(el('th', h, cls));
+  head.append(headRow);
+  table.append(head, rows);
   const controls = [];
   const plan = card ? cardImportPlan(doc, card.id, month, statementRows) : importPlan(doc, account.id, statementRows);
   for (const item of plan) {
@@ -3310,15 +3518,16 @@ function showStatement(targetId, month) {
     for (const [v, t] of categoryOptions(type)) cat.append(new Option(t, v));
     cat.value = item.category;
     const status = credit ? 'Pagamento ou estorno: não é compra, fica de fora'
-      : before ? `Antes do saldo inicial (${dateText(account.balance_date)}) — já está no saldo`
+      : before ? `Antes do saldo inicial (${dateText(account.balance_date)}): já está no saldo`
       : duplicate ? `Possível duplicado: “${duplicate.description}” em ${dateText(duplicate.date)} já está no MONEI`
       : repeatedInFile ? 'Repetido no próprio arquivo (marque se forem mesmo dois gastos)' : 'Novo';
     const checkCell = el('td');
     checkCell.append(check);
-    const catCell = el('td');
+    cat.setAttribute('aria-label', 'Categoria de ' + row.description);
+    const catCell = cell(undefined, 'c-cat');
     catCell.append(cat);
-    tr.append(checkCell, el('td', dateText(row.date)), el('td', row.description), el('td', signedMoney(card ? (credit ? 1 : -1) * item.amount_cents : row.amount_cents), type === 'income' || credit ? 'amount-pos' : 'amount-neg'), catCell, el('td', status, duplicate || repeatedInFile || before || credit ? 'warn-text' : 'note-inline'));
-    table.append(tr);
+    tr.append(checkCell, cell(dateText(row.date), 'c-date'), cell(row.description, 'c-main'), cell(signedMoney(card ? (credit ? 1 : -1) * item.amount_cents : row.amount_cents), 'num c-val strong ' + (type === 'income' || credit ? 'amount-pos' : '')), catCell, cell(status, 'c-wide ' + (duplicate || repeatedInFile || before || credit ? 'amber-text' : 'note-inline')));
+    rows.append(tr);
     controls.push({ item, check, cat });
   }
   wrap.append(table);
@@ -3378,15 +3587,17 @@ for (const id of ['editor', 'settings']) {
 
 $('#editor-close').onclick = $('#editor-cancel').onclick = () => closeForm($('#editor'));
 $$('[data-view]').forEach(b => b.addEventListener('click', () => view(b.dataset.view)));
-$('[data-filter-planned]').addEventListener('click', () => {
-  $('#entries-month').value = '';
-  $('#status-filter').value = 'planned';
-  entriesPage = 0;
-  renderEntries();
-});
+// Celular: as telas que não cabem na barra de baixo ficam em "Mais".
+const sheet = $('#nav-sheet');
+$('#more-tab').onclick = () => sheet.showModal();
+sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('button')) sheet.close(); });
+$('#filter-toggle').onclick = () => {
+  const open = $('#entry-filters').classList.toggle('open');
+  $('#filter-toggle').setAttribute('aria-expanded', String(open));
+};
 $$('[data-new]').forEach(b => b.onclick = () => b.dataset.new === 'entry-planned' ? edit('entry', null, { status: 'planned', date: addDays(today(), 7) }) : edit(b.dataset.new));
 
-// Barra superior: no máximo 3 ações de arquivo visíveis (Salvar, Abrir, Mais).
+// Menu Arquivo
 $('#save-btn').onclick = () => path ? saveDisk().catch(() => {}) : openStorage();
 $('#import-btn').onclick = () => $('#file-input').click();
 const menu = $('#more-menu');
@@ -3548,7 +3759,7 @@ $$('[data-entries-period]').forEach(btn => {
   };
 });
 $('#entries-clear-filters').onclick = () => {
-  for (const id of ['entries-month', 'category-filter', 'entries-account-filter', 'entries-type-filter', 'status-filter', 'person-filter', 'search']) $('#' + id).value = '';
+  for (const id of ['category-filter', 'entries-account-filter', 'entries-type-filter', 'status-filter', 'person-filter', 'search']) $('#' + id).value = '';
   entriesPage = 0;
   renderEntries();
 };
@@ -3639,10 +3850,10 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
 $('#forecast-date').value = today().slice(0, 4) + '-12-31';
 if ($('#forecast-date').value <= today()) $('#forecast-date').value = addMonths(today(), 3);
 $('#forecast-date').min = today();
-if (uiPrefs.privacyDefault) setPrivacy(true), document.documentElement.classList.add('privacy'), $('#privacy-toggle').textContent = 'Mostrar valores', $('#privacy-toggle').setAttribute('aria-pressed', 'true');
+if (uiPrefs.privacyDefault) setPrivacy(true), document.documentElement.classList.add('privacy'), privacyLabel(true), $('#privacy-toggle').setAttribute('aria-pressed', 'true');
 render();
 window.addEventListener('popstate', () => { const name = viewFromAddress(); if (name) view(name, false); });
-if (viewFromAddress()) view(viewFromAddress(), false);
+view(viewFromAddress() || 'overview', false);
 openWhereLeft();
 
 })();

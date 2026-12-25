@@ -16,16 +16,21 @@ function renderReport() {
   const end = addDays(shiftMonth(month, 1) + '-01', -1);
   $('#print-period').textContent = monthLongText(month) + ' · gerado em ' + dateText(today());
 
-  const compare = (now, before) => before > 0 ? percentText((now - before) / before * 100) + ' vs mês anterior' : now > 0 ? signedMoney(now - before) + ' vs mês anterior (que estava zerado)' : '';
+  const compare = (now, before) => {
+    if (isPrivate() || (!before && !now)) return '';
+    if (!before) return 'o mês anterior estava zerado';
+    const pct = Math.round((now - before) / before * 100);
+    return pct ? moreOrLess(pct) + ' que no mês anterior' : 'igual ao mês anterior';
+  };
   const accounts = person ? doc.accounts.filter(a => a.person_id === person) : doc.accounts;
   const endTotal = accounts.reduce((s, a) => s + balance(doc, a, end), 0);
   const endFree = accounts.filter(a => a.kind !== 'benefit').reduce((s, a) => s + balance(doc, a, end), 0);
   $('#report-metrics').replaceChildren(
-    metric('Entradas', r.income, 'Dinheiro que entrou', false, compare(r.income, prevR.income), true),
-    metric('Saídas', -r.expense, 'Gastos + parcelas do cartão', false, compare(r.expense, prevR.expense), true),
-    metric('Resultado do mês', r.result, r.result >= 0 ? 'Sobrou dinheiro' : 'Gastou mais do que entrou', false, '', true),
-    metric('Saldo no fim do mês', endTotal, `Todas as contas em ${shortDate(end)}, com VR`),
-    metric('Dinheiro livre no fim do mês', endFree, 'Mesmo saldo, sem o VR')
+    metric('Entradas', r.income, 'dinheiro que entrou', compare(r.income, prevR.income), true),
+    metric('Saídas', -r.expense, 'gastos e parcelas do cartão', compare(r.expense, prevR.expense), true),
+    metric('Resultado do mês', r.result, r.result >= 0 ? 'sobrou dinheiro' : 'gastou mais do que entrou', '', true),
+    metric('Saldo no fim do mês', endTotal, `todas as contas em ${shortDate(end)}, com VR`),
+    metric('Dinheiro livre no fim do mês', endFree, 'mesmo saldo, sem o VR')
   );
 
   // Comparativo mês a mês
@@ -35,11 +40,10 @@ function renderReport() {
   if (rows.every(x => !x.income && !x.expense)) {
     empty(compareRoot, 'Ainda sem histórico', 'Quando houver lançamentos em mais de um mês, o comparativo aparece aqui.');
   } else {
-    const wrap = el('div', undefined, 'table-wrap');
-    const t = el('table', undefined, 'compare-table');
-    const head = el('tr');
-    for (const h of ['Mês', 'Entradas', 'Saídas', 'Resultado', 'Variação das saídas', '']) head.append(el('th', h));
-    t.append(head);
+    const t = el('table', undefined, 'stack compare-table');
+    const head = el('thead'), headRow = el('tr'), body = el('tbody');
+    for (const [h, cls] of [['Mês'], ['Entradas', 'num'], ['Saídas', 'num'], ['Resultado', 'num'], ['Variação das saídas', 'num'], ['', 'mini-bars']]) headRow.append(el('th', h, cls));
+    head.append(headRow);
     const max = Math.max(1, ...rows.map(x => Math.max(x.income, x.expense)));
     for (const x of rows) {
       const tr = el('tr', undefined, x.month === month ? 'current' : '');
@@ -48,21 +52,27 @@ function renderReport() {
       const diff = x.expenseDiff;
       const changeText = change !== null ? percentText(change) : diff ? signedMoney(diff) : '—';
       const changeTone = change !== null ? change : diff || 0;
-      const changeCell = el('td', changeText, changeTone > 0 ? 'amount-neg' : changeTone < 0 ? 'amount-pos' : 'amount-neutral');
-      const bars = el('td', undefined, 'mini-bars');
+      const bars = cell(undefined, 'mini-bars c-hide');
       if (!isPrivate()) {
-        const inBar = el('span', '', 'mini in');
-        inBar.style.width = (x.income / max * 100) + '%';
-        const outBar = el('span', '', 'mini out');
-        outBar.style.width = (x.expense / max * 100) + '%';
-        bars.append(inBar, outBar);
+        for (const [kind, value] of [['in', x.income], ['out', x.expense]]) {
+          const bar = el('span', '', 'mini ' + kind);
+          bar.style.width = (value / max * 100) + '%';
+          bars.append(bar);
+        }
       }
-      const tone = v => v > 0 ? 'amount-pos' : v < 0 ? 'amount-neg' : 'amount-neutral';
-      tr.append(el('td', monthLongText(x.month)), el('td', signedMoney(x.income), tone(x.income)), el('td', signedMoney(-x.expense), tone(-x.expense)), el('td', signedMoney(x.result), tone(x.result)), changeCell, bars);
-      t.append(tr);
+      tr.append(
+        cell(monthLongText(x.month), 'c-main'),
+        cell(signedMoney(x.income), 'num c-hide' + (x.income ? ' amount-pos' : ' amount-neutral')),
+        cell(signedMoney(-x.expense), 'num c-hide'),
+        cell(signedMoney(x.result), 'num c-val strong' + (x.result < 0 ? ' negative' : '')),
+        cell(changeText, 'num c-hide ' + (changeTone < 0 ? 'amount-pos' : changeTone ? '' : 'amount-neutral')),
+        bars,
+        cell(`entraram ${money(x.income)}, saíram ${money(x.expense)}${changeTone ? ` (${changeText})` : ''}`, 'c-wide phone-only')
+      );
+      body.append(tr);
     }
-    wrap.append(t);
-    compareRoot.append(wrap, el('p', 'Variação das saídas: vermelho = gastou mais que no mês anterior; verde = gastou menos.', 'note'));
+    t.append(head, body);
+    compareRoot.append(t, el('p', 'Barra verde: entradas. Barra cinza: saídas.', 'note bars-note'));
   }
 
   drawCategories($('#report-categories'), r);
@@ -73,11 +83,11 @@ function renderReport() {
   const biggest = r.entries.filter(e => e.type === 'expense').sort((a, b) => b.amount_cents - a.amount_cents)[0];
   for (const [label, value] of [
     ['Entradas', signedMoney(r.income)],
-    ['Saídas (gastos + parcelas)', signedMoney(-r.expense)],
+    ['Saídas (gastos e parcelas)', signedMoney(-r.expense)],
     ['Resultado', signedMoney(r.result)],
-    ['Faturas pagas no mês (pela data do pagamento; as compras já contam nas parcelas)', money(r.cardPayments)],
+    ['Faturas pagas (as compras já contam nas saídas)', money(r.cardPayments)],
     ['Maior categoria', r.categories[0]?.[0] || '—'],
-    ['Maior gasto', biggest ? `${entryTitle(biggest)} · ${money(biggest.amount_cents)}` : '—'],
+    ['Maior gasto', biggest ? `${entryTitle(biggest)}, ${money(biggest.amount_cents)}` : '—'],
     ['Lançamentos no mês', String(r.entries.length)]
   ]) {
     const line = el('div', undefined, 'report-line');
@@ -95,13 +105,15 @@ function renderReport() {
   for (const e of filteredEntries) {
     const tr = el('tr');
     const sign = e.type === 'income' ? 1 : e.type === 'transfer' ? 0 : -1;
-    const who = e.split_people?.length > 1 ? 'dividido: ' + e.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, e.person_id);
-    tr.append(el('td', dateText(e.date)), el('td', entryTitle(e)));
-    if (household) tr.append(el('td', who));
+    const who = e.split_people?.length > 1 ? 'dividido entre ' + e.split_people.map(id => personName(doc, id)).join(' e ') : personName(doc, e.person_id);
+    const main = cell(undefined, 'c-main');
+    main.append(el('b', entryTitle(e)), el('small', [e.category, household && who].filter(Boolean).join(', ') || entryKind(e), 'phone-only'));
+    tr.append(cell(dateText(e.date), 'c-date'), main);
+    if (household) tr.append(cell(who, 'c-hide'));
     tr.append(
-      el('td', e.type === 'income' || e.type === 'expense' ? e.category || '—' : '—'),
-      el('td', entryKind(e)),
-      el('td', sign === 0 ? '⇄ ' + money(e.amount_cents) : signedMoney(sign * e.amount_cents), sign > 0 ? 'amount-pos' : sign < 0 ? 'amount-neg' : 'amount-neutral')
+      cell(e.type === 'income' || e.type === 'expense' ? e.category || '—' : '—', 'c-hide'),
+      cell(entryKind(e), 'c-hide'),
+      cell(sign === 0 ? money(e.amount_cents) : signedMoney(sign * e.amount_cents), 'num c-val strong ' + (sign > 0 ? 'amount-pos' : sign < 0 ? '' : 'amount-neutral'))
     );
     $('#report-rows').append(tr);
   }
@@ -137,7 +149,7 @@ function personSpending(container, rows) {
     const track = el('div', undefined, 'bar-track');
     const bar = el('div', undefined, 'bar-fill');
     bar.style.width = isPrivate() ? '0%' : amount / max * 100 + '%';
-    bar.style.background = person?.color || 'var(--green)';
+    bar.style.background = person?.color || 'var(--accent)';
     track.append(bar);
     content.append(line, track);
     row.append(avatar, content);
@@ -151,25 +163,26 @@ function renderPeople() {
   const month = $('#overview-month').value;
   const r = report(doc, month);
   for (const person of doc.people) {
-    const card = el('article', undefined, 'person-card');
-    const avatar = el('div', person.name.slice(0, 2).toUpperCase(), 'avatar large');
+    const row = el('div', undefined, 'item');
+    const avatar = el('div', person.name.slice(0, 2).toUpperCase(), 'avatar');
     avatar.style.setProperty('--person-color', person.color);
-    const info = el('div');
-    info.append(el('h3', person.name), el('p', `${doc.accounts.filter(a => a.person_id === person.id).length} conta(s) · ${doc.cards.filter(c => c.person_id === person.id).length} cartão(ões)`));
+    const accounts = doc.accounts.filter(a => a.person_id === person.id).length, cards = doc.cards.filter(c => c.person_id === person.id).length;
+    const detail = el('div', undefined, 'detail');
+    detail.append(el('b', person.name), el('small', `${accounts} ${accounts === 1 ? 'conta' : 'contas'}, ${cards} ${cards === 1 ? 'cartão' : 'cartões'}`));
     const amount = r.byPerson.find(p => p[0] === person.id)?.[1] || 0;
-    const actions = el('div', undefined, 'actions');
-    actions.append(
-      button('Editar', () => edit('person', person.id)),
-      button('Ver gastos', () => {
+    const value = el('div', undefined, 'num person-value');
+    value.append(el('strong', money(amount), 'big'), el('small', 'em ' + monthText(month), 'note-inline'));
+    row.append(avatar, detail, value, moreMenu(person.name, [
+      ['Ver gastos', () => {
         $('#report-person').value = person.id;
         $('#report-month').value = $('#overview-month').value;
         view('reports');
         render();
-      }),
-      button('Excluir', () => remove('people', person.id), 'text-btn danger-text')
-    );
-    card.append(avatar, info, el('strong', money(amount), 'person-total'), el('small', 'Gastos em ' + monthText(month)), actions);
-    root.append(card);
+      }],
+      ['Editar', () => edit('person', person.id)],
+      ['Excluir', () => remove('people', person.id), 'danger-text']
+    ]));
+    root.append(row);
   }
   $('#household-mode').textContent = doc.people.length === 1
     ? 'Modo individual: só o seu perfil. Não precisa cadastrar mais ninguém.'
@@ -181,12 +194,12 @@ function renderPeople() {
   const balancesRoot = $('#household-balances');
   balancesRoot.replaceChildren();
   const pairs = householdBalances(doc);
-  if (!pairs.length) empty(balancesRoot, 'Tudo acertado ✓', 'Ninguém deve nada para ninguém pelos lançamentos registrados.');
+  if (!pairs.length) empty(balancesRoot, 'Tudo acertado', 'Ninguém deve nada para ninguém pelos lançamentos registrados.');
   for (const pair of pairs) {
-    const row = el('div', undefined, 'item');
+    const row = el('div', undefined, 'item pair-row');
     const detail = el('div', undefined, 'detail');
-    detail.append(el('b', `${personName(doc, pair.from)} deve para ${personName(doc, pair.to)}`), el('small', 'Pelos gastos pagos por um e consumidos pelo outro, já descontados os acertos.'));
-    row.append(el('div', '⇄', 'icon'), detail, el('strong', money(pair.amount)), button('Registrar acerto', () => edit('settlement', null, { from_id: pair.from, to_id: pair.to, amount_cents: pair.amount }), 'text-btn strong'));
+    detail.append(el('b', `${personName(doc, pair.from)} deve para ${personName(doc, pair.to)}`), el('small', 'já descontados os acertos'));
+    row.append(detail, el('strong', money(pair.amount)), button('Registrar acerto', () => edit('settlement', null, { from_id: pair.from, to_id: pair.to, amount_cents: pair.amount }), 'quiet small'));
     balancesRoot.append(row);
   }
   const list = $('#settlement-list');
@@ -195,7 +208,7 @@ function renderPeople() {
   if (!settlements.length) list.append(el('p', 'Nenhum acerto registrado ainda.', 'note'));
   for (const s of settlements.slice(0, 20)) {
     const row = el('div', undefined, 'report-line');
-    row.append(el('span', `${dateText(s.date)} · ${personName(doc, s.from_id)} pagou ${personName(doc, s.to_id)}${s.note ? ' · ' + s.note : ''}`), el('b', money(s.amount_cents)));
+    row.append(el('span', `${dateText(s.date)}, ${personName(doc, s.from_id)} pagou ${personName(doc, s.to_id)}${s.note ? ' (' + s.note + ')' : ''}`), el('b', money(s.amount_cents)));
     row.append(button('Excluir', () => remove('settlements', s.id), 'text-btn danger-text'));
     list.append(row);
   }
@@ -209,13 +222,13 @@ function renderCategories() {
       const row = el('div', undefined, 'item');
       const detail = el('div', undefined, 'detail');
       const used = categoryUsage(c);
-      detail.append(el('b', c.name), el('small', used ? `${used} item(ns) usando` : 'Ainda sem uso'));
-      const actions = el('div', undefined, 'item-actions');
-      actions.append(button('Editar', () => edit('category', c.id)), button('Excluir', () => remove('categories', c.id), 'text-btn danger-text'));
-      row.append(categoryBadge(c.name, type), detail, actions);
+      detail.append(el('b', c.name), el('small', used ? `usada ${used} ${used === 1 ? 'vez' : 'vezes'}` : 'ainda sem uso'));
+      row.append(categoryBadge(c.name, type), detail, button('Editar', () => edit('category', c.id)), moreMenu(c.name, [
+        ['Excluir', () => remove('categories', c.id), 'danger-text']
+      ]));
       root.append(row);
     }
-    root.append(button('+ Nova categoria de ' + (type === 'income' ? 'entrada' : 'saída'), () => edit('category', null, { type }), 'text-btn'));
+    root.append(button('Nova categoria de ' + (type === 'income' ? 'entrada' : 'saída'), () => edit('category', null, { type }), 'text-btn'));
   }
 }
 
