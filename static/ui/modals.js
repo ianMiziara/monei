@@ -49,7 +49,7 @@ function accountOptions(cashOnly = false, optional = false, placeholder = '') {
     ['', placeholder || (optional ? 'Escolher só na hora de pagar' : cashOnly ? 'Escolha a conta ou o dinheiro vivo' : 'Escolha a conta')],
     ...doc.accounts
       .filter(a => !cashOnly || a.kind !== 'benefit')
-      .map(a => [a.id, `${a.name}${doc.people.length > 1 ? ' · ' + a.owner : ''} · ${money(balance(doc, a))}${a.kind === 'benefit' ? ' (VR)' : a.kind === 'cash' ? ' (dinheiro vivo)' : ''}`])
+      .map(a => [a.id, `${a.name}${doc.people.length > 1 ? ' (' + a.owner + ')' : ''}: ${money(balance(doc, a))}${a.kind === 'benefit' ? ' (VR)' : a.kind === 'cash' ? ' (dinheiro vivo)' : ''}`])
   ];
 }
 
@@ -135,10 +135,10 @@ function noteAndTags(p) {
 function renderModeTabs(activeTab, p) {
   const bar = el('div', undefined, 'mode-tabs full');
   const tabs = [
-    ['expense', '− Saída'],
-    ['income', '+ Entrada'],
-    ['purchase', '▰ Cartão'],
-    ['transfer', '⇄ Transferência']
+    ['expense', 'Saída'],
+    ['income', 'Entrada'],
+    ['purchase', 'Cartão'],
+    ['transfer', 'Transferir']
   ];
   for (const [mode, label] of tabs) {
     const btn = button(label, () => {
@@ -343,15 +343,15 @@ function buildEditor(kind, id = null, defaults = {}, openModal = true) {
         const first = parts[0].invoice_month;
         const cardInfo = c ? ` Fatura de ${monthText(first)}: fecha ${shortDate(closingDate(c, first))}, vence ${shortDate(dueDate(c, first))}.` : '';
         const list = parts.length <= 4
-          ? parts.map(x => `${x.installment}/${x.installments}: ${money(x.amount_cents)} em ${monthText(x.invoice_month)}`).join(' · ')
-          : `${parts.length}x de ${money(parts[0].amount_cents)} · de ${monthText(parts[0].invoice_month)} até ${monthText(parts[parts.length - 1].invoice_month)}`;
+          ? parts.map(x => `${x.installment}/${x.installments}: ${money(x.amount_cents)} em ${monthText(x.invoice_month)}`).join(', ')
+          : `${parts.length}x de ${money(parts[0].amount_cents)}, de ${monthText(parts[0].invoice_month)} até ${monthText(parts[parts.length - 1].invoice_month)}`;
         let limitText = '';
         if (c?.limit_cents) {
           const usage = cardUsage(doc, c, total - (editing.original && editing.original.card_id === c.id ? editing.original.amount_cents : 0));
-          limitText = usage.level === 'over' ? ` ⚠️ Com essa compra o cartão passa do limite (${Math.round(usage.pct)}% usado).` : ` Limite usado depois da compra: ${Math.round(usage.pct)}%.`;
+          limitText = usage.level === 'over' ? ` Atenção: com essa compra o cartão passa do limite (${Math.round(usage.pct)}% usado).` : ` Limite usado depois da compra: ${Math.round(usage.pct)}%.`;
         }
         preview.textContent = `${list}.${cardInfo} Não sai dinheiro da conta agora: entra nas faturas.${limitText}`;
-        preview.classList.toggle('warn-text', limitText.includes('⚠️'));
+        preview.classList.toggle('warn-text', limitText.includes('Atenção'));
       } catch {
         preview.textContent = 'Informe valor total, cartão e primeira fatura. Ex.: R$ 1.000,00 em 4 parcelas de R$ 250,00.';
       }
@@ -653,6 +653,7 @@ function openStorage() {
   rememberForm($('#settings'));
   if (!$('#settings').open) $('#settings').showModal();
   loadStorageModal();
+  loadBackups();
 }
 
 async function loadStorageModal() {
@@ -703,6 +704,45 @@ async function loadStorageModal() {
   }
 }
 
+// Cópias datadas do arquivo atual. Voltar a uma delas é uma alteração comum: dá para desfazer.
+async function loadBackups() {
+  const box = $('#storage-backups');
+  const list = $('#storage-backups-list');
+  box.hidden = !path;
+  list.replaceChildren();
+  if (!path) return;
+  try {
+    const response = await fetch('/api/backups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.detail);
+    if (!data.backups.length) list.append(el('p', 'Ainda não há cópias deste arquivo.', 'note'));
+    for (const b of data.backups) {
+      const row = el('div', undefined, 'storage-file-row');
+      row.append(el('b', dateText(b.saved_at.slice(0, 10)) + ' às ' + b.saved_at.slice(11, 16)), button('Voltar a esta cópia', () => restoreBackup(b), 'quiet'));
+      list.append(row);
+    }
+  } catch (err) {
+    list.append(el('p', err.message, 'error'));
+  }
+}
+
+async function restoreBackup(backup) {
+  try {
+    const response = await fetch('/api/open-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: backup.path }), signal: AbortSignal.timeout(15000) });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.detail);
+    const old = validate(data.document);
+    const when = dateText(backup.saved_at.slice(0, 10)) + ' às ' + backup.saved_at.slice(11, 16);
+    if (!await askConfirm(`A cópia de ${when} tem ${old.entries.length} lançamento(s), ${old.accounts.length} conta(s) e ${purchaseGroups(old).length} compra(s) no cartão. Hoje você tem ${doc.entries.length}, ${doc.accounts.length} e ${purchaseGroups(doc).length}. Voltar a essa cópia? O que está aberto agora também fica guardado nas cópias, e você pode desfazer.`, { title: 'Voltar a uma cópia anterior', confirm: 'Voltar a esta cópia' })) return;
+    if (path && dirty()) await saveDisk();
+    change(() => { doc = old; });
+    $('#settings').close();
+    notify(`Pronto: os dados voltaram para ${when}. Use “Desfazer” se não era isso.`);
+  } catch (err) {
+    $('#settings-error').textContent = err.message;
+  }
+}
+
 async function browseFolder(dirPath = '') {
   const browseEl = $('#storage-browser');
   try {
@@ -712,11 +752,11 @@ async function browseFolder(dirPath = '') {
     browseEl.replaceChildren();
     const head = el('div', undefined, 'storage-browser-head');
     head.append(el('small', 'Pasta atual: ' + data.dir));
-    if (data.parent) head.append(button('⬆ Subir pasta', () => browseFolder(data.parent), 'text-btn'));
+    if (data.parent) head.append(button('Subir uma pasta', () => browseFolder(data.parent), 'text-btn'));
     browseEl.append(head);
     const grid = el('div', undefined, 'storage-chips');
-    for (const d of data.dirs.slice(0, 24)) grid.append(button('📁 ' + d.name, () => browseFolder(d.path), 'quiet'));
-    for (const f of data.files.slice(0, 24)) grid.append(button('📄 ' + f.name, () => { $('#save-path').value = f.path; notify('Selecionado: ' + f.name + '.'); }, 'quiet'));
+    for (const d of data.dirs.slice(0, 24)) grid.append(button(d.name + ' ›', () => browseFolder(d.path), 'quiet'));
+    for (const f of data.files.slice(0, 24)) grid.append(button(f.name, () => { $('#save-path').value = f.path; notify('Selecionado: ' + f.name + '.'); }, 'quiet'));
     if (!data.dirs.length && !data.files.length) grid.append(el('span', 'Pasta vazia.', 'note'));
     browseEl.append(grid);
     browseEl.append(button('Usar esta pasta (arquivo financas-da-casa.json)', () => {

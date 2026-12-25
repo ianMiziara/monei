@@ -7,15 +7,17 @@ for (const id of ['editor', 'settings']) {
 
 $('#editor-close').onclick = $('#editor-cancel').onclick = () => closeForm($('#editor'));
 $$('[data-view]').forEach(b => b.addEventListener('click', () => view(b.dataset.view)));
-$('[data-filter-planned]').addEventListener('click', () => {
-  $('#entries-month').value = '';
-  $('#status-filter').value = 'planned';
-  entriesPage = 0;
-  renderEntries();
-});
+// Celular: as telas que não cabem na barra de baixo ficam em "Mais".
+const sheet = $('#nav-sheet');
+$('#more-tab').onclick = () => sheet.showModal();
+sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('button')) sheet.close(); });
+$('#filter-toggle').onclick = () => {
+  const open = $('#entry-filters').classList.toggle('open');
+  $('#filter-toggle').setAttribute('aria-expanded', String(open));
+};
 $$('[data-new]').forEach(b => b.onclick = () => b.dataset.new === 'entry-planned' ? edit('entry', null, { status: 'planned', date: addDays(today(), 7) }) : edit(b.dataset.new));
 
-// Barra superior: no máximo 3 ações de arquivo visíveis (Salvar, Abrir, Mais).
+// Menu Arquivo
 $('#save-btn').onclick = () => path ? saveDisk().catch(() => {}) : openStorage();
 $('#import-btn').onclick = () => $('#file-input').click();
 const menu = $('#more-menu');
@@ -24,8 +26,9 @@ document.addEventListener('click', e => { if (menu.open && !menu.contains(e.targ
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
 $('#settings-btn').onclick = openStorage;
 $('#download-btn').onclick = download;
-$('#statement-btn').onclick = openStatement;
-$('#entries-import-btn').onclick = openStatement;
+$('#statement-btn').onclick = () => openStatement();
+$('#entries-import-btn').onclick = () => openStatement();
+$('#cards-import-btn').onclick = () => doc.cards.length ? openStatement(selectedCardId) : edit('card');
 $('#settings-close').onclick = () => closeForm($('#settings'));
 $('#enable-save').onclick = () => activateSavePath($('#save-path').value.trim());
 $('#disable-save').onclick = async () => {
@@ -109,13 +112,33 @@ try {
 if (recovery) {
   $('#recover-btn').hidden = false;
   $('#recover-btn').textContent = recoveredPath ? `Continuar com ${fileNameOnly(recoveredPath)}` : 'Continuar de onde parei neste navegador';
-  $('#recover-btn').onclick = () => {
-    start(recovery, recoveredPath, recoveredEtag);
-    lastSavedAt = recoveredSavedAt;
-    if (recoveredPath) saveDisk().catch(() => {});
-    fileStatus();
-    if (!doc.accounts.length) startOnboarding(0);
-  };
+  $('#recover-btn').onclick = resume;
+}
+
+function resume() {
+  start(recovery, recoveredPath, recoveredEtag);
+  lastSavedAt = recoveredSavedAt;
+  if (recoveredPath) saveDisk().catch(() => {});
+  fileStatus();
+  if (!doc.accounts.length) startOnboarding(0);
+}
+
+// Quem já usa o MONEI entra direto onde parou. A tela de boas-vindas só aparece no primeiro uso
+// ou quando o arquivo mudou (ou sumiu) fora deste navegador: aí a pessoa escolhe qual versão abrir.
+async function openWhereLeft() {
+  if (recovery?.accounts.length) {
+    if (!recoveredPath) return resume();
+    try {
+      const response = await fetch('/api/file-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: recoveredPath }), signal: AbortSignal.timeout(8000) });
+      const status = await response.json();
+      if (response.ok && status.exists && status.etag === recoveredEtag) return resume();
+      $('#welcome-note').textContent = response.ok && status.exists
+        ? `O arquivo ${fileNameOnly(recoveredPath)} foi alterado fora deste navegador. Abra o arquivo para ver a versão mais nova.`
+        : `Não encontrei o arquivo ${fileNameOnly(recoveredPath)} na pasta de sempre. A cópia deste navegador continua disponível.`;
+      $('#welcome-note').hidden = false;
+    } catch {}
+  }
+  $('#welcome').showModal();
 }
 
 fetch('/api/storage-info')
@@ -156,7 +179,7 @@ $$('[data-entries-period]').forEach(btn => {
   };
 });
 $('#entries-clear-filters').onclick = () => {
-  for (const id of ['entries-month', 'category-filter', 'entries-account-filter', 'entries-type-filter', 'status-filter', 'person-filter', 'search']) $('#' + id).value = '';
+  for (const id of ['category-filter', 'entries-account-filter', 'entries-type-filter', 'status-filter', 'person-filter', 'search']) $('#' + id).value = '';
   entriesPage = 0;
   renderEntries();
 };
@@ -184,7 +207,8 @@ $('#csv-btn').onclick = () => {
 
 // Ciclo de vida
 window.addEventListener('beforeunload', e => {
-  if ((active && dirty()) || formChanged($('#editor')) || formChanged($('#settings'))) {
+  // Sem arquivo, tudo já está guardado no navegador: só avisa se houver algo que realmente se perderia.
+  if ((active && dirty() && (path || !recoveryAvailable)) || formChanged($('#editor')) || formChanged($('#settings'))) {
     if (active) cache();
     e.preventDefault();
     e.returnValue = '';
@@ -246,6 +270,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
 $('#forecast-date').value = today().slice(0, 4) + '-12-31';
 if ($('#forecast-date').value <= today()) $('#forecast-date').value = addMonths(today(), 3);
 $('#forecast-date').min = today();
-if (uiPrefs.privacyDefault) setPrivacy(true), document.documentElement.classList.add('privacy'), $('#privacy-toggle').textContent = 'Mostrar valores', $('#privacy-toggle').setAttribute('aria-pressed', 'true');
+if (uiPrefs.privacyDefault) setPrivacy(true), document.documentElement.classList.add('privacy'), privacyLabel(true), $('#privacy-toggle').setAttribute('aria-pressed', 'true');
 render();
-$('#welcome').showModal();
+window.addEventListener('popstate', () => { const name = viewFromAddress(); if (name) view(name, false); });
+view(viewFromAddress() || 'overview', false);
+openWhereLeft();

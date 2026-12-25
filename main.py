@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 ROOT = Path(__file__).resolve().parent
-app = FastAPI(title='MONEI — Finanças da casa', version='2.0.0')
+app = FastAPI(title='MONEI — Finanças da casa', version='2.2.0')
 SAVE_LOCK = threading.Lock()
 MAX_BYTES = 25_000_000
 
@@ -31,7 +31,7 @@ async def local_requests(request: Request, call_next):
 
 @app.get('/api/version')
 def version():
-    return {'app': 'personal-finance-json', 'version': '2.0.0', 'edition': 'restructured', 'format_version': 2}
+    return {'app': 'personal-finance-json', 'version': '2.2.0', 'edition': 'restructured', 'format_version': 2}
 
 def _candidate_roots():
     home = Path.home()
@@ -152,9 +152,15 @@ def index():
 
 @app.get('/static/{name}')
 def static(name: str):
-    if name not in ('app.js','core.js','style.css','redesign.css','v2.css'):
+    if name not in ('app.js', 'core.js', 'style.css'):
         raise HTTPException(404)
     return FileResponse(ROOT / 'static' / name)
+
+@app.get('/static/fonts/{name}')
+def font(name: str):
+    if name not in ('schibsted-grotesk-latin.woff2', 'schibsted-grotesk-latin-ext.woff2'):
+        raise HTTPException(404)
+    return FileResponse(ROOT / 'static' / 'fonts' / name, media_type='font/woff2')
 
 
 from app.json_validation import validate as validate_document
@@ -204,7 +210,7 @@ def dated_backup(target, encoded):
         return None
 
 def prune_backups(folder, stem):
-    pattern = re.compile(re.escape(stem) + r'-(\d{4}-\d{2}-\d{2})_(\d{6})\.json$')
+    pattern = backup_pattern(stem)
     items = sorted((p for p in folder.iterdir() if pattern.match(p.name)), key=lambda p: p.name, reverse=True)
     keep, days = set(items[:KEEP_RECENT]), set()
     today = date.today()
@@ -223,6 +229,27 @@ def prune_backups(folder, stem):
                 item.unlink()
             except OSError:
                 pass
+
+def backup_pattern(stem):
+    return re.compile(re.escape(stem) + r'-(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})\.json$')
+
+@app.post('/api/backups')
+async def list_backups(request: Request):
+    """Cópias datadas de um arquivo, da mais nova para a mais antiga."""
+    try:
+        body = json.loads(await request.body())
+        if not isinstance(body, dict):
+            raise ValueError('Informe o caminho do arquivo.')
+        target = target_path(body.get('path'))
+        folder, pattern, found = target.parent / BACKUP_DIR, backup_pattern(target.stem), []
+        for item in folder.iterdir() if folder.is_dir() else []:
+            match = pattern.match(item.name)
+            if match and item.is_file():
+                day, hour, minute, second = match.groups()
+                found.append({'name': item.name, 'path': str(item), 'saved_at': f'{day}T{hour}:{minute}:{second}'})
+        return {'backups': sorted(found, key=lambda b: b['saved_at'], reverse=True)}
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 def fingerprint(target):
     if not target.exists():

@@ -6,7 +6,7 @@ function meter(pct, level, label) {
   track.setAttribute('role', 'meter');
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', '100');
-  track.setAttribute('aria-valuenow', String(Math.round(Math.min(100, pct))));
+  if (!isPrivate()) track.setAttribute('aria-valuenow', String(Math.round(Math.min(100, pct))));
   track.setAttribute('aria-label', label);
   return track;
 }
@@ -20,32 +20,35 @@ function renderDebts() {
   }
   for (const d of doc.debts) {
     const info = debtInfo(doc, d);
-    const card = el('article', undefined, 'account-card debt-card');
-    const head = el('div', undefined, 'panel-heading');
-    head.append(el('h3', d.name), el('span', info.remaining ? `${Math.round(info.pct)}% quitado` : 'Quitada ✓', 'pill' + (info.remaining ? '' : ' done')));
-    card.append(head, el('p', info.remaining ? 'Falta pagar' : 'Dívida quitada'), el('div', money(info.remaining), 'amount'));
-    card.append(meter(info.pct, info.remaining ? 'ok' : 'done', 'Quanto da dívida já foi pago'));
+    const card = el('article', undefined, 'block debt-card');
+    const side = el('div'), body = el('div');
+    side.append(
+      el('h3', d.name),
+      el('div', money(info.remaining), 'amount'),
+      el('p', info.remaining ? `falta pagar de ${money(d.principal_cents)}` : 'Dívida quitada')
+    );
+    body.append(meter(info.pct, info.remaining ? 'ok' : 'done', 'Quanto da dívida já foi pago'));
     const facts = el('div', undefined, 'facts');
     const fact = (label, value, cls = '') => { const f = el('div', undefined, cls); f.append(el('small', label), el('b', value)); facts.append(f); };
-    fact('Pago até agora', `${money(info.paid)} de ${money(d.principal_cents)}`);
+    fact('Já pagou', money(info.paid) + (isPrivate() ? '' : ` (${Math.round(info.pct)}%)`));
     fact('Parcela mensal', money(d.monthly_cents));
     if (info.remaining) {
-      fact('Próximo vencimento', info.nextDue ? (info.overdueSince ? `Atrasado desde ${dateText(info.overdueSince)} (parcela de ${monthText(info.nextMonth)})` : `${dateText(info.nextDue)} · parcela de ${monthText(info.nextMonth)}`) : 'Pagamentos já agendados', info.overdueSince ? 'late' : '');
+      fact('Próximo vencimento', info.nextDue ? (info.overdueSince ? `Atrasado desde ${dateText(info.overdueSince)}` : dateText(info.nextDue)) : 'Já agendado', info.overdueSince ? 'late' : '');
       fact('Parcelas restantes', info.neverEnds ? '—' : String(info.interestMonths ?? info.installmentsLeft));
-      fact('Termina em', info.neverEnds ? 'Não termina: a parcela não cobre os juros' : info.payoff ? monthLongText(info.payoff.slice(0, 7)) + (d.interest_bp ? ' (estimado com juros)' : '') : '—', info.neverEnds ? 'late' : '');
-      if (d.interest_bp) fact('Juros', `${amountText(d.interest_bp)}% ao mês${info.totalWithInterest ? ' · total estimado ' + money(info.totalWithInterest) : ''}`);
+      fact('Termina em', info.neverEnds ? 'Não termina: a parcela não cobre os juros' : info.payoff ? monthLongText(info.payoff.slice(0, 7)) + (d.interest_bp ? ' (estimado)' : '') : '—', info.neverEnds ? 'late' : '');
+      if (d.interest_bp) fact('Juros', `${amountText(d.interest_bp)}% ao mês${info.totalWithInterest ? ', total estimado ' + money(info.totalWithInterest) : ''}`);
     }
-    card.append(facts);
+    body.append(facts);
     if (info.payments.length) {
       const list = el('details', undefined, 'debt-payments');
       list.append(el('summary', `Pagamentos registrados (${info.payments.length})`));
       for (const e of [...info.payments].reverse()) {
         const line = el('div', undefined, 'report-line');
-        line.append(el('span', `${dateText(e.date)} · parcela de ${monthText(e.installment_month)}${e.status === 'planned' ? ' · previsto' : ''}`), el('b', money(e.amount_cents)));
+        line.append(el('span', `${dateText(e.date)}, parcela de ${monthText(e.installment_month)}${e.status === 'planned' ? ' (previsto)' : ''}`), el('b', money(e.amount_cents)));
         line.append(button('Editar', () => edit('entry', e.id)));
         list.append(line);
       }
-      card.append(list);
+      body.append(list);
     }
     const actions = el('div', undefined, 'actions');
     if (info.remaining) {
@@ -54,8 +57,12 @@ function renderDebts() {
         amount_cents: Math.min(info.remaining, d.monthly_cents), date: today(), debt_month: info.nextMonth
       }), 'primary'));
     }
-    actions.append(button('Editar', () => edit('debt', d.id)), button('Excluir', () => remove('debts', d.id), 'text-btn danger-text'));
-    card.append(actions);
+    actions.append(moreMenu(d.name, [
+      ['Editar', () => edit('debt', d.id)],
+      ['Excluir', () => remove('debts', d.id), 'danger-text']
+    ]));
+    side.append(actions);
+    card.append(side, body);
     root.append(card);
   }
 }
@@ -73,11 +80,11 @@ function renderRules() {
     const row = el('div', undefined, 'item');
     const detail = el('div', undefined, 'detail');
     const next = ruleOccurrences(r, today(), addMonths(today(), 13)).find(w => !doc.entries.some(e => e.rule_id === r.id && e.scheduled_date === w));
-    detail.append(el('b', r.name), el('small', [`todo dia ${ruleDay(r)}`, r.category, accountName(r.account_id), r.end_date ? 'até ' + dateText(r.end_date) : '', next ? 'próxima: ' + dateText(next) : 'sem próximas'].filter(Boolean).join(' · ')));
-    row.append(categoryBadge(r.category, r.type), detail, el('strong', signedMoney((r.type === 'income' ? 1 : -1) * r.amount_cents), r.type === 'income' ? 'amount-pos' : 'amount-neg'));
-    const actions = el('div', undefined, 'item-actions');
-    actions.append(button('Editar', () => edit('rule', r.id)), button('Excluir', () => remove('rules', r.id), 'text-btn danger-text'));
-    row.append(actions);
+    detail.append(el('b', r.name), el('small', [`todo dia ${ruleDay(r)}`, accountName(r.account_id), r.end_date ? 'até ' + dateText(r.end_date) : '', next ? 'próxima em ' + dayMonth(next) : 'sem próximas'].filter(Boolean).join(', ')));
+    row.append(categoryBadge(r.category, r.type), detail, el('strong', signedMoney((r.type === 'income' ? 1 : -1) * r.amount_cents), r.type === 'income' ? 'amount-pos' : ''), moreMenu(r.name, [
+      ['Editar', () => edit('rule', r.id)],
+      ['Excluir', () => remove('rules', r.id), 'danger-text']
+    ]));
     return row;
   };
   for (const r of active) root.append(line(r));
@@ -107,23 +114,23 @@ function renderBudgets() {
     return;
   }
   for (const row of rows) {
-    const card = el('article', undefined, 'budget-card level-' + row.level);
-    const heading = el('div', undefined, 'panel-heading');
-    const title = el('h3');
-    title.append(categoryBadge(row.category, 'expense'), document.createTextNode(' ' + row.category));
-    const status = { ok: 'Dentro do limite', warn: 'Perto do limite', full: 'Limite atingido', over: 'Passou do limite' }[row.level];
-    heading.append(title, el('span', status, 'pill level-' + row.level));
-    const actions = el('div', undefined, 'actions');
-    actions.append(button('Editar', () => edit('budget', row.id)), button('Excluir', () => remove('budgets', row.id), 'text-btn danger-text'));
-    card.append(
-      heading,
-      el('p', `${money(row.spent)} de ${money(row.available)}${isPrivate() ? '' : ` (${Math.round(row.pct)}%)`}`),
-      meter(row.pct, row.level, 'Uso do orçamento'),
-      el('p', row.remaining >= 0 ? 'Ainda pode gastar: ' + money(row.remaining) : 'Passou em ' + money(-row.remaining), row.remaining < 0 ? 'negative' : ''),
-      el('small', [row.carry ? `Inclui ${money(row.carry)} que sobrou do mês anterior` : '', row.rollover ? 'Sobra acumula para o próximo mês' : ''].filter(Boolean).join(' · '), 'note-inline'),
-      actions
+    const line = el('div', undefined, 'budget-row');
+    const name = el('span', undefined, 'name');
+    name.append(categoryBadge(row.category, 'expense'), el('b', row.category));
+    const status = { ok: '', warn: 'Perto do limite', full: 'Limite atingido', over: 'Passou do limite' }[row.level];
+    if (status) name.append(el('span', status, 'pill level-' + row.level));
+    const notes = [row.remaining >= 0 ? `ainda pode gastar ${money(row.remaining)}` : `passou em ${money(-row.remaining)}`, row.carry ? `inclui ${money(row.carry)} que sobrou do mês anterior` : '', row.rollover ? 'a sobra acumula' : ''].filter(Boolean).join(', ');
+    line.append(
+      name,
+      el('b', `${money(row.spent)} de ${money(row.available)}`, 'spent'),
+      moreMenu('orçamento de ' + row.category, [
+        ['Editar', () => edit('budget', row.id)],
+        ['Excluir', () => remove('budgets', row.id), 'danger-text']
+      ]),
+      meter(row.pct, row.level, 'Uso do orçamento de ' + row.category),
+      el('small', notes, row.remaining < 0 ? 'negative' : 'note-inline')
     );
-    root.append(card);
+    root.append(line);
   }
 }
 
@@ -143,6 +150,32 @@ function copyPreviousBudgets() {
   notify(`${toCopy.length} orçamento(s) copiado(s) de ${monthText(source)}.`);
 }
 
+// Histórico da meta: ver e corrigir o que foi guardado ou retirado.
+function goalHistory(goal) {
+  const box = el('details', undefined, 'debt-payments');
+  box.append(el('summary', `Movimentos (${goal.contributions.length})`));
+  for (const c of [...goal.contributions].sort((a, b) => b.date.localeCompare(a.date))) {
+    const line = el('div', undefined, 'report-line');
+    line.append(el('span', `${dateText(c.date)}, ${c.amount_cents > 0 ? 'guardado' : 'retirado'}`), el('b', signedMoney(c.amount_cents)), button('Excluir', () => removeGoalMove(goal.id, c.id), 'text-btn danger-text'));
+    box.append(line);
+  }
+  return box;
+}
+
+async function removeGoalMove(goalId, moveId) {
+  const move = doc.goals.find(g => g.id === goalId)?.contributions.find(c => c.id === moveId);
+  if (!move || !await askConfirm(`Excluir o movimento de ${signedMoney(move.amount_cents)} em ${dateText(move.date)}?`, { title: 'Excluir movimento da meta', confirm: 'Excluir', danger: true })) return;
+  try {
+    change(() => {
+      const goal = doc.goals.find(g => g.id === goalId);
+      goal.contributions = goal.contributions.filter(c => c.id !== moveId);
+    });
+    notify('Movimento excluído. Use “Desfazer” se foi sem querer.');
+  } catch (e) {
+    notify(e.message, true);
+  }
+}
+
 function renderGoals() {
   const root = $('#goal-list');
   root.replaceChildren();
@@ -152,25 +185,26 @@ function renderGoals() {
   }
   for (const g of doc.goals) {
     const info = goalInfo(g);
-    const card = el('article', undefined, 'goal-card');
+    const card = el('article', undefined, 'block goal-card');
     card.style.setProperty('--goal-color', g.color || 'var(--accent)');
-    const head = el('div', undefined, 'panel-heading');
-    head.append(el('h3', g.name), el('span', info.done ? 'Concluída 🎉' : `${Math.round(info.pct)}%`, 'pill' + (info.done ? ' done' : '')));
-    const ring = meter(info.pct, info.done ? 'done' : 'goal', 'Progresso da meta');
-    const lines = [
-      `${money(info.saved)} guardados de ${money(g.target_cents)}`,
-      info.done ? 'Meta alcançada!' : `Faltam ${money(info.missing)}`
-    ];
-    let suggestion = '';
-    if (!info.done && g.deadline) suggestion = info.late ? `O prazo (${dateText(g.deadline)}) já chegou. Faltam ${money(info.missing)}.` : `Para chegar até ${monthLongText(g.deadline.slice(0, 7))}: guarde ${money(info.monthly)} por mês: ${info.monthsLeft} ${info.monthsLeft === 1 ? 'aporte mensal' : 'aportes mensais'} (${info.monthsLeft === 1 ? monthText(info.firstMonth) : 'de ' + monthText(info.firstMonth) + ' a ' + monthText(info.lastMonth)}).`;
-    else if (!info.done) suggestion = 'Sem prazo definido. Edite a meta e escolha uma data para ver quanto guardar por mês.';
+    const side = el('div'), body = el('div');
+    side.append(el('h3', g.name), el('div', money(info.saved), 'amount'), el('p', `guardados de ${money(g.target_cents)}`));
+    let suggestion = 'Sem prazo. Edite a meta e escolha uma data para ver quanto guardar por mês.';
+    if (info.done) suggestion = 'Meta alcançada!';
+    else if (g.deadline && info.late) suggestion = `O prazo (${dateText(g.deadline)}) já chegou. Faltam ${money(info.missing)}.`;
+    else if (g.deadline) suggestion = `Faltam ${money(info.missing)}. Para chegar até ${monthLongText(g.deadline.slice(0, 7))}, guarde ${money(info.monthly)} por mês: ${info.monthsLeft === 1 ? '1 vez, em ' + monthText(info.firstMonth) : `${info.monthsLeft} vezes, de ${monthText(info.firstMonth)} a ${monthText(info.lastMonth)}`}.`;
     const actions = el('div', undefined, 'actions');
-    if (!info.done) actions.append(button('Guardar dinheiro', () => edit('goalmove', null, { goal_id: g.id, direction: 'in', amount_cents: info.monthly || undefined }), 'primary'));
+    if (!info.done) actions.append(button('Guardar dinheiro', () => edit('goalmove', null, { goal_id: g.id, direction: 'in', amount_cents: info.monthly || undefined }), 'quiet'));
     if (info.saved > 0) actions.append(button('Retirar', () => edit('goalmove', null, { goal_id: g.id, direction: 'out' })));
-    actions.append(button('Editar', () => edit('goal', g.id)), button('Excluir', () => remove('goals', g.id), 'text-btn danger-text'));
-    card.append(head, el('div', money(info.saved), 'amount'), ring, el('p', lines.join(' · ')), el('p', suggestion, 'goal-suggestion' + (info.late ? ' negative' : '')), actions);
+    actions.append(moreMenu(g.name, [
+      ['Editar', () => edit('goal', g.id)],
+      ['Excluir', () => remove('goals', g.id), 'danger-text']
+    ]));
+    body.append(meter(info.pct, info.done ? 'done' : 'goal', 'Progresso da meta'), el('p', suggestion, 'goal-suggestion' + (info.late ? ' negative' : '')), actions);
+    if (g.contributions?.length) body.append(goalHistory(g));
+    card.append(side, body);
     root.append(card);
   }
   const reserved = goalsReserved(doc);
-  if (reserved) root.append(el('p', `Somando as metas, ${money(reserved)} do seu dinheiro está reservado. Esse valor continua nas suas contas; a meta só ajuda a não gastar sem querer.`, 'note full-row'));
+  if (reserved) root.append(el('p', `Somando as metas, ${money(reserved)} do seu dinheiro estão reservados. Esse valor continua nas suas contas; a meta só ajuda a não gastar sem querer.`, 'note'));
 }

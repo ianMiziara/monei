@@ -29,7 +29,7 @@ function showOnboarding() {
   const actions = el('div', undefined, 'onboarding-actions');
   const go = fn => () => { dialog.close(); fn(); };
   if (onboarding.step === 0) {
-    title.textContent = '1. Onde está seu dinheiro?';
+    title.textContent = 'Onde está seu dinheiro?';
     text.textContent = 'Cadastre a conta que você mais usa (banco, carteira digital ou dinheiro vivo) e quanto tem nela hoje. Depois você pode adicionar outras, inclusive o vale-refeição.';
     actions.append(button('Cadastrar minha primeira conta', go(() => edit('account')), 'primary'));
     const presets = el('div', undefined, 'account-presets');
@@ -37,21 +37,21 @@ function showOnboarding() {
     for (const [name, kind] of [['Nubank', 'bank'], ['Itaú', 'bank'], ['PicPay', 'bank'], ['Dinheiro vivo', 'cash']]) presets.append(button(name, go(() => edit('account', null, { name, kind })), 'quiet'));
     body.append(title, text, actions, presets);
   } else if (onboarding.step === 1) {
-    title.textContent = '2. Você usa cartão de crédito?';
+    title.textContent = 'Você usa cartão de crédito?';
     text.textContent = 'Com o cartão cadastrado, o MONEI separa cada compra na fatura certa e avisa quando você chega perto do limite. Se não usa, pode pular.';
-    actions.append(button('Cadastrar um cartão', go(() => edit('card')), 'primary'), button('Não uso cartão / pular', () => { onboarding.step = 2; showOnboarding(); }, 'quiet'));
+    actions.append(button('Cadastrar um cartão', go(() => edit('card')), 'primary'), button('Não uso cartão', () => { onboarding.step = 2; showOnboarding(); }, 'quiet'));
     body.append(title, text, actions);
   } else if (onboarding.step === 2) {
-    title.textContent = '3. Registre seu primeiro lançamento';
+    title.textContent = 'Registre seu primeiro lançamento';
     text.textContent = 'Um gasto de hoje, o salário que entrou ou uma conta que vai vencer. Datas futuras ficam como “previsto” e não mexem no saldo de hoje.';
-    actions.append(button('− Registrar um gasto', go(() => edit('entry', null, { type: 'expense' })), 'primary'), button('+ Registrar uma entrada', go(() => edit('entry', null, { type: 'income' })), 'quiet'));
-    if (doc.cards.length) actions.append(button('▰ Compra no cartão', go(() => edit('purchase')), 'quiet'));
+    actions.append(button('Registrar um gasto', go(() => edit('entry', null, { type: 'expense' })), 'primary'), button('Registrar uma entrada', go(() => edit('entry', null, { type: 'income' })), 'quiet'));
+    if (doc.cards.length) actions.append(button('Compra no cartão', go(() => edit('purchase')), 'quiet'));
     actions.append(button('Pular', () => { onboarding.step = 3; showOnboarding(); }, 'text-btn'));
     body.append(title, text, actions);
   } else {
-    title.textContent = '4. Onde guardar seus dados?';
+    title.textContent = 'Onde guardar seus dados?';
     text.textContent = 'O mais seguro é salvar num arquivo do seu PC: cada alteração é gravada sozinha e uma cópia datada fica guardada a cada salvamento.';
-    const warn = el('p', '⚠️ Se escolher “só neste navegador”, limpar o histórico ou trocar de navegador apaga tudo.', 'warn-text');
+    const warn = el('p', 'Se escolher “só neste navegador”, limpar o histórico ou trocar de navegador apaga tudo.', 'warn-text');
     actions.append(
       button('Salvar num arquivo do PC (recomendado)', go(openStorage), 'primary'),
       button('Por enquanto, só neste navegador', () => finishOnboarding(false), 'quiet')
@@ -94,5 +94,5 @@ for (const id of ['editor', 'settings']) {
 }
 $('#onboarding').addEventListener('cancel', () => {
   onboarding = null;
-  if (!doc.accounts.length) notify('Quando quiser, clique em “+ Novo lançamento” para retomar o passo a passo.');
+  if (!doc.accounts.length) notify('Quando quiser, clique em “Novo lançamento” para retomar o passo a passo.');
 });

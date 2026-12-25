@@ -9,6 +9,7 @@ modules = [
     'modals.js',
     'submit.js',
     'views-main.js',
+    'day-line.js',
     'views-cards.js',
     'views-planning.js',
     'views-reports.js',

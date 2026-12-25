@@ -200,7 +200,10 @@ export function projection(doc,count=6,start=today()){
  const end=addMonths(start.slice(0,7)+'-01',count);const events=scheduled(doc,start,end);let running=funds(doc,start).cash;const rows=[];
  for(let n=0;n<count;n++){const month=addMonths(start.slice(0,7)+'-01',n).slice(0,7);const items=events.filter(e=>e.date.startsWith(month));let income=0,expense=0;for(const e of items){const effect=cashEffect(doc,e);if(effect>0)income+=effect;else expense-=effect;}const incorporations=doc.accounts.filter(a=>a.kind!=='benefit'&&a.balance_date>start&&a.balance_date.startsWith(month)).reduce((s,a)=>s+a.balance_cents,0);running+=income-expense+incorporations;rows.push({month,income,expense,incorporations,balance:running,items});}return rows;
 }
-export function dayProjection(doc,day,start=today()){if(!validDate(day)||day<start)throw Error('Escolha uma data a partir de hoje.');const events=scheduled(doc,start,day);const opening=funds(doc,start).cash;const delta=events.reduce((s,e)=>s+cashEffect(doc,e),0);const incorporation=doc.accounts.filter(a=>a.kind!=='benefit'&&a.balance_date>start&&a.balance_date<=day).reduce((s,a)=>s+a.balance_cents,0);return {opening,income:events.reduce((s,e)=>s+Math.max(0,cashEffect(doc,e)),0),expense:events.reduce((s,e)=>s-Math.min(0,cashEffect(doc,e)),0),balance:opening+delta+incorporation,events};}
+// Saldo no fim de cada dia em que algo muda. O primeiro item é o ponto de partida (hoje, já com o que vence hoje).
+function dailyBalances(opening,movements,start){const byDay=new Map([[start,0]]);for(const [date,value] of movements)byDay.set(date,(byDay.get(date)||0)+value);let balance=opening;return [...byDay].sort((a,b)=>a[0].localeCompare(b[0])).map(([date,delta])=>({date,balance:balance+=delta}));}
+// low = dia mais apertado do período. O saldo final pode ser positivo e mesmo assim faltar dinheiro no meio do caminho.
+export function dayProjection(doc,day,start=today()){if(!validDate(day)||day<start)throw Error('Escolha uma data a partir de hoje.');const events=scheduled(doc,start,day);const opening=funds(doc,start).cash;const delta=events.reduce((s,e)=>s+cashEffect(doc,e),0);const opened=doc.accounts.filter(a=>a.kind!=='benefit'&&a.balance_date>start&&a.balance_date<=day);const incorporation=opened.reduce((s,a)=>s+a.balance_cents,0);const days=dailyBalances(opening,[...events.map(e=>[e.date,cashEffect(doc,e)]),...opened.map(a=>[a.balance_date,a.balance_cents])],start);const low=days.reduce((min,d)=>d.balance<min.balance?d:min);return {opening,days,low,income:events.reduce((s,e)=>s+Math.max(0,cashEffect(doc,e)),0),expense:events.reduce((s,e)=>s-Math.min(0,cashEffect(doc,e)),0),balance:opening+delta+incorporation,events};}
 // Relatório do mês. Gastos divididos contam a parte de cada pessoa; sem divisão, tudo vai para a pessoa do lançamento.
 export function report(doc,month,personId=''){
  const personShare=row=>{if(!personId)return row.amount_cents;if(row.type==='expense'||row.credit)return shares(row).filter(([id])=>id===personId).reduce((s,[,v])=>s+v,0);return row.person_id===personId?row.amount_cents:0;};
@@ -333,13 +336,17 @@ function parseAmount(s){s=String(s??'').trim().replace(/R\$\s*/,'').replace(/\s/
 export function parseOFX(text){const rows=[];const blocks=String(text).split(/<STMTTRN>/i).slice(1);for(const raw of blocks){const block=raw.split(/<\/STMTTRN>/i)[0];const tag=name=>{const m=block.match(new RegExp('<'+name+'>([^<\\r\\n]*)','i'));return m?m[1].trim():'';};const date=parseBrDate(tag('DTPOSTED'));const amount=parseAmount(tag('TRNAMT'));if(!date||amount===null||amount===0)continue;const desc=[tag('NAME'),tag('MEMO')].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' — ')||'Lançamento importado';rows.push({date,amount_cents:amount,description:desc.slice(0,200),fitid:tag('FITID')||null});}return rows;}
 function splitCsvLine(line,sep){const out=[];let cur='',q=false;for(let i=0;i<line.length;i++){const ch=line[i];if(q){if(ch==='"'){if(line[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=ch;}else if(ch==='"')q=true;else if(ch===sep){out.push(cur);cur='';}else cur+=ch;}out.push(cur);return out.map(s=>s.trim());}
 export function parseCSV(text){
- const lines=String(text).replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return [];
+ let lines=String(text).replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim());if(!lines.length)return [];
+ // Muitos bancos escrevem agência, conta e período antes da tabela: começa na linha que tem data E valor no título.
+ const plain=l=>lower(l).normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+ const start=lines.slice(0,40).findIndex(l=>/[;,\t]/.test(l)&&/\b(data|date)\b/.test(plain(l))&&/valor|amount|quantia|credito|debito|entrada|saida/.test(plain(l)));
+ if(start>0)lines=lines.slice(start);
  const sep=[';','\t',','].map(s=>[s,splitCsvLine(lines[0],s).length]).sort((a,b)=>b[1]-a[1])[0][0];
  const rows=lines.map(l=>splitCsvLine(l,sep));
  const norm=s=>lower(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'');
  let header=rows[0].map(norm);let hasHeader=header.some(h=>/data|date|descri|hist|valor|amount|memo|lancamento/.test(h));
  let iDate=-1,iDesc=-1,iAmount=-1,iCredit=-1,iDebit=-1;
- if(hasHeader){header.forEach((h,i)=>{if(iDate<0&&/^data|date/.test(h))iDate=i;else if(iDesc<0&&/descri|hist|memo|estabelec|lancamento|titulo/.test(h))iDesc=i;else if(/credit|entrada/.test(h))iCredit=i;else if(/debit|saida/.test(h))iDebit=i;else if(iAmount<0&&/valor|amount|quantia/.test(h))iAmount=i;});}
+ if(hasHeader){header.forEach((h,i)=>{if(iDate<0&&/^data|date/.test(h))iDate=i;else if(iDesc<0&&/descri|hist|memo|estabelec|lancamento|titulo|title/.test(h))iDesc=i;else if(/credit|entrada/.test(h))iCredit=i;else if(/debit|saida/.test(h))iDebit=i;else if(iAmount<0&&/valor|amount|quantia/.test(h))iAmount=i;});}
  const body=hasHeader?rows.slice(1):rows;
  if(iDate<0||(iAmount<0&&iCredit<0&&iDebit<0)){const sample=body[0]||[];iDate=sample.findIndex(v=>parseBrDate(v));iAmount=sample.findIndex((v,i)=>i!==iDate&&parseAmount(v)!==null&&/\d/.test(v)&&!parseBrDate(v));iDesc=sample.findIndex((v,i)=>i!==iDate&&i!==iAmount&&v&&parseAmount(v)===null);}
  const out=[];
@@ -350,7 +357,8 @@ export function parseStatement(text,name=''){const isOfx=/\.ofx$/i.test(name)||/
 export function importKey(accountId,row){return row.fitid?accountId+':ofx:'+row.fitid:accountId+':'+row.date+':'+row.amount_cents+':'+lower(row.description).replace(/\s+/g,' ').slice(0,60);}
 // Duplicado = mesmo identificador de importação, ou mesma conta + mesmo valor + mesmo tipo + data até 2 dias de diferença.
 export function findDuplicate(doc,accountId,row){const key=importKey(accountId,row);const type=row.amount_cents>0?'income':'expense';const amount=Math.abs(row.amount_cents);return doc.entries.find(e=>e.import_id===key)||doc.entries.find(e=>e.account_id===accountId&&e.amount_cents===amount&&e.type===type&&Math.abs((new Date(e.date)-new Date(row.date))/86400000)<=2)||null;}
-const KEYWORDS=[[/uber|99 ?pop|99app|taxi|onibus|metro|combust|posto|shell|ipiranga|estaciona|pedagio/,'Transporte'],[/ifood|rappi|restaurante|lanchonete|padaria|pizza|burger|bar /,'Alimentação'],[/mercado|supermerc|atacad|assai|carrefour|hortifruti|acougue/,'Mercado'],[/farmacia|drogaria|droga|raia|pacheco|hospital|clinica|medic|laborat/,'Saúde'],[/netflix|spotify|prime video|disney|hbo|youtube|apple\.com|google|assinatura/,'Assinaturas'],[/aluguel|condominio|luz|energia|enel|light|cemig|agua|sabesp|gas|internet|vivo|claro|tim |oi /,'Moradia'],[/escola|faculdade|curso|livraria|udemy/,'Educação'],[/cinema|show|ingresso|steam|playstation|xbox/,'Lazer'],[/hotel|airbnb|passagem|latam|gol |azul /,'Viagem'],[/amazon|mercado livre|shopee|magalu|americanas|loja/,'Compras']];
+// A ordem importa: o primeiro que casar vence ("mercado livre" é compra, não mercado). \b evita acertos no meio da palavra (gasolina ≠ gás).
+const KEYWORDS=[[/\b(uber ?eats|ifood|rappi|restaurante|lanchonete|padaria|pizza\w*|burger|hamburg\w*|bar)\b/,'Alimentação'],[/\b(mercado ?livre|mercadolivre|amazon|shopee|magalu|magazine luiza|americanas|loja|lojas)\b/,'Compras'],[/\b(uber|99 ?pop|99 ?app|99|taxi|onibus|metro|combust\w*|gasolina|etanol|posto|shell|ipiranga|estaciona\w*|pedagio)\b/,'Transporte'],[/\b(mercado|supermerc\w*|atacad\w*|assai|carrefour|hortifruti|acougue|feira)\b/,'Mercado'],[/\b(farmacia\w*|drogaria\w*|droga|drogasil|raia|pacheco|hospital|clinica|medic\w*|laborat\w*|dentista)\b/,'Saúde'],[/\b(netflix|spotify|prime video|disney\w*|hbo|youtube|apple\.com|google|assinatura)\b/,'Assinaturas'],[/\b(aluguel|condominio|luz|energia|enel|light|cemig|agua|sabesp|gas|internet|vivo|claro|tim|oi)\b/,'Moradia'],[/\b(escola|faculdade|curso|livraria|udemy)\b/,'Educação'],[/\b(cinema|show|ingresso\w*|steam|playstation|xbox)\b/,'Lazer'],[/\b(hotel|airbnb|passagem|latam|gol|azul)\b/,'Viagem']];
 const INCOME_KEYWORDS=[[/salario|folha|pagto sal|provento/,'Salário'],[/vale|alelo|sodexo|ticket|vr |va /,'Vale-refeição'],[/reembolso|estorno|devolu/,'Reembolso']];
 // Prévia da importação: para cada linha, tipo, categoria sugerida e se é duplicado
 // (já existe no MONEI ou repete uma linha anterior do mesmo arquivo). Duplicados e linhas antes do saldo inicial vêm desmarcados.
@@ -364,12 +372,29 @@ export function importPlan(doc,accountId,rows){
 export function importEntries(account,items,ref=today(),newId=()=>crypto.randomUUID()){
  return items.map(it=>({id:newId(),account_id:account.id,person_id:account.person_id,description:it.row.description,amount_cents:Math.abs(it.row.amount_cents),type:it.type,category:it.category,date:it.row.date,status:it.row.date>ref?'planned':'paid',destination_id:null,import_id:it.key}));
 }
+// ===== Importar fatura de cartão =====
+// Na fatura, compra vem positiva em alguns bancos (Nubank) e negativa em outros. O sinal da maioria das linhas diz qual é o caso.
+export function cardImportPlan(doc,cardId,month,rows){
+ if(!(doc.cards||[]).some(c=>c.id===cardId))throw Error('Escolha o cartão da fatura.');if(!isMonth(month))throw Error('Escolha em que mês a fatura vence.');
+ const sign=rows.filter(r=>r.amount_cents>0).length*2>=rows.length?1:-1;
+ // Cada compra já registrada só pode explicar uma linha do arquivo.
+ const known=(doc.purchases||[]).filter(p=>p.card_id===cardId&&p.invoice_month===month);const used=new Set();
+ return rows.map((row,index)=>{const amount=row.amount_cents*sign;const credit=amount<0;
+  const existing=credit?null:known.find(p=>!used.has(p.id)&&p.amount_cents===amount);if(existing)used.add(existing.id);
+  return {row,index,amount_cents:Math.abs(amount),credit,category:suggestCategory(doc,row.description,'expense'),duplicate:existing||null,checked:!credit&&!existing};});
+}
+export function cardImportPurchases(card,month,items,newId=()=>crypto.randomUUID()){
+ return items.filter(it=>!it.credit).flatMap(it=>purchaseParts({group_id:newId(),description:it.row.description,category:it.category,person_id:card.person_id,card_id:card.id,date:it.row.date,amount_cents:it.amount_cents,installments:1,first_month:month}));
+}
 export function suggestCategory(doc,description,type){
  const key=lower(description);const names=new Set(categoriesOf(doc,type).map(c=>c.name));
  const exact=suggestionCatalog(doc).find(s=>lower(s.description)===key&&s.type===type&&names.has(s.category));if(exact)return exact.category;
- const words=key.split(/[^a-z0-9à-ú]+/).filter(w=>w.length>3);
- if(words.length){const past=[...doc.entries,...(doc.purchases||[]).map(p=>({...p,type:'expense'}))].filter(e=>e.type===type&&names.has(e.category));let best=null,score=0;for(const e of past){const s=words.filter(w=>lower(e.description).includes(w)).length;if(s>score){score=s;best=e.category;}}if(best)return best;}
+ // Histórico parecido só vence as palavras conhecidas quando mais da metade do texto combina ("Uber Eats" não é "Uber").
+ const words=key.split(/[^a-z0-9à-ú]+/).filter(w=>w.length>3);let similar=null,score=0;
+ if(words.length)for(const e of [...doc.entries,...(doc.purchases||[]).map(p=>({...p,type:'expense'}))]){if(e.type!==type||!names.has(e.category))continue;const hits=words.filter(w=>lower(e.description).includes(w)).length;if(hits>score){score=hits;similar=e.category;}}
+ if(similar&&score*2>words.length)return similar;
  const plain=key.normalize('NFD').replace(/[\u0300-\u036f]/g,'')+' ';
  for(const [re,cat] of type==='income'?INCOME_KEYWORDS:KEYWORDS)if(re.test(plain)&&names.has(cat))return cat;
+ if(similar)return similar;
  const fallback=type==='income'?'Outras entradas':'Outros';return names.has(fallback)?fallback:([...names][0]||fallback);
 }

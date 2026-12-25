@@ -7,7 +7,8 @@ function renderCards() {
   if (!doc.cards.length) {
     root.replaceChildren();
     detailRoot.hidden = true;
-    empty(root, 'Cadastre os cartões da casa', 'Ex.: Nubank — Eu, PicPay — Mãe. Informe dia de fechamento, vencimento e quanto já consta na fatura inicial.');
+    $('#cards-month-summary').textContent = '';
+    empty(root, 'Cadastre os cartões da casa', 'Informe o dia de fechamento, o de vencimento e quanto já consta na fatura atual.');
     renderCardPurchasesTable();
     return;
   }
@@ -23,8 +24,9 @@ function renderCards() {
   const sumRemaining = monthInvoices.reduce((s, x) => s + x.remaining, 0);
   const barSummary = $('#cards-month-summary');
   barSummary.replaceChildren(
-    el('span', `Faturas de ${monthLongText(month)}: Total ${money(sumTotal)} · Pago ${money(sumPaid)} · `),
-    el('b', `Falta pagar ${money(sumRemaining)}`, sumRemaining > 0 ? 'negative' : '')
+    document.createTextNode(`Em ${monthLongText(month)}: total de ${money(sumTotal)}, pago ${money(sumPaid)}, `),
+    el('b', sumRemaining ? `falta ${money(sumRemaining)}` : 'nada a pagar'),
+    document.createTextNode('.')
   );
 
   root.replaceChildren();
@@ -33,78 +35,40 @@ function renderCards() {
     const totalDebt = all.filter(i => i.card_id === c.id).reduce((s, i) => s + i.remaining, 0);
     const isSelected = c.id === selectedCardId;
 
-    const card = el('article', undefined, 'account-card credit-card selectable-card' + (isSelected ? ' is-selected' : ''));
-    card.onclick = e => {
-      if (e.target.closest('button')) return;
-      selectedCardId = c.id;
-      renderCards();
-    };
+    const open = () => { selectedCardId = c.id; renderCards(); };
+    const card = el('article', undefined, 'credit-card' + (isSelected ? ' is-selected' : ''));
+    card.onclick = e => { if (!e.target.closest('button')) open(); };
 
-    const topRow = el('div', undefined, 'panel-heading');
-    topRow.append(
-      el('span', doc.people.length > 1 ? personName(doc, c.person_id) : (c.last_four ? '•••• ' + c.last_four : 'Cartão'), 'pill done'),
-      el('span', isSelected ? 'Selecionado' : 'Clique para abrir', 'pill' + (isSelected ? ' done' : ''))
+    const head = el('div', undefined, 'card-top');
+    const title = el('h3');
+    const name = button(c.name, () => { open(); $('#card-cards .is-selected .card-name')?.focus(); }, 'card-name');
+    name.setAttribute('aria-pressed', String(isSelected));
+    title.append(name);
+    head.append(title, moreMenu(c.name, [
+      ['Compra neste cartão', () => edit('purchase', null, { card_id: c.id })],
+      ['Editar cartão', () => edit('card', c.id)],
+      ['Excluir', () => remove('cards', c.id), 'danger-text']
+    ]));
+    card.append(
+      head,
+      el('p', [doc.people.length > 1 && personName(doc, c.person_id), c.last_four && 'final ' + c.last_four].filter(Boolean).join(', ') || 'Cartão de crédito'),
+      el('div', money(det.remaining), 'amount'),
+      el('p', det.total > 0
+        ? det.remaining ? `vence em ${dayMonth(dueDate(c, month))}` + (det.paid ? `, já pagou ${money(det.paid)} de ${money(det.total)}` : `, fecha em ${dayMonth(closingDate(c, month))}`) : `Fatura de ${money(det.total)} quitada`
+        : `Nada na fatura de ${monthText(month)}`)
     );
 
-    const progressPct = det.total > 0 ? Math.min(100, Math.round((det.paid / det.total) * 100)) : 0;
-    const track = el('div', undefined, 'bar-track');
-    const fill = el('div', undefined, 'bar-fill');
-    fill.style.width = progressPct + '%';
-    track.append(fill);
     const usage = cardUsage(doc, c);
     const limitBox = el('div', undefined, 'limit-box');
     if (usage.limit) {
-      const lt = el('div', undefined, 'bar-track meter');
-      const lf = el('div', undefined, 'bar-fill level-' + usage.level);
-      lf.style.width = Math.min(100, usage.pct) + '%';
-      lt.append(lf);
-      lt.setAttribute('role', 'meter');
-      lt.setAttribute('aria-valuemin', '0');
-      lt.setAttribute('aria-valuemax', '100');
-      lt.setAttribute('aria-valuenow', String(Math.round(usage.pct)));
-      lt.setAttribute('aria-label', 'Limite usado');
       limitBox.append(
-        el('small', `Limite usado: ${Math.round(usage.pct)}% · ${money(usage.used)} de ${money(usage.limit)}`, usage.level === 'over' ? 'negative' : ''),
-        lt,
-        el('small', usage.available >= 0 ? `Disponível: ${money(usage.available)}` : `Acima do limite em ${money(-usage.available)}`, 'note-inline')
+        meter(usage.pct, usage.level, 'Limite usado'),
+        el('small', usage.available >= 0 ? `${money(usage.available)} livres do limite de ${money(usage.limit)}` : `Passou do limite em ${money(-usage.available)}`, usage.level === 'over' ? 'negative' : 'note-inline')
       );
     } else {
-      limitBox.append(el('small', 'Comprometido no cartão (com parcelas futuras): ' + money(totalDebt), 'note-inline'), button('Informar limite', () => edit('card', c.id), 'text-btn'));
+      limitBox.append(el('small', `${money(totalDebt)} comprometidos, contando as próximas parcelas. `, 'note-inline'), button('Informar limite', () => edit('card', c.id), 'text-btn inline'));
     }
-
-    card.append(
-      topRow,
-      el('h3', c.name),
-      el('span', c.last_four ? '•••• ' + c.last_four : 'Sem 4 dígitos', 'card-digits'),
-      el('p', `Fatura de ${monthText(month)} · Fecha ${dateText(closingDate(c, month))} · Vence ${dateText(dueDate(c, month))}`),
-      el('div', money(det.remaining), 'amount'),
-      el('p', det.total > 0
-        ? `Total da fatura: ${money(det.total)} · Já pago: ${money(det.paid)} (${progressPct}%)`
-        : 'Nenhuma compra ou saldo nesta fatura.'),
-      track,
-      limitBox
-    );
-
-    const actions = el('div', undefined, 'actions');
-    if (det.remaining > 0) {
-      actions.append(button('Pagar fatura', () => settle({
-        type: 'card_payment',
-        source: 'invoice',
-        source_id: c.id,
-        card_id: c.id,
-        invoice_month: month,
-        description: `Fatura ${c.name} (${monthText(month)})`,
-        amount_cents: det.remaining,
-        account_id: '',
-        category: 'Fatura de cartão'
-      }), 'primary'));
-    }
-    actions.append(
-      button('+ Compra', () => edit('purchase', null, { card_id: c.id })),
-      button('Editar cartão', () => edit('card', c.id)),
-      button('Excluir', () => remove('cards', c.id), 'text-btn danger-text')
-    );
-    card.append(actions);
+    card.append(limitBox);
     root.append(card);
   }
 
@@ -125,16 +89,15 @@ function renderInvoiceDetail(month) {
   const header = el('div', undefined, 'panel-heading');
   const titleWrap = el('div');
   titleWrap.append(
-    el('span', 'DETALHAMENTO DA FATURA', 'eyebrow'),
-    el('h2', `${det.card.name}${det.card.last_four ? ' •••• ' + det.card.last_four : ''} · ${monthLongText(month)}`),
-    el('p', `${doc.people.length > 1 ? 'Titular: ' + personName(doc, det.card.person_id) + ' · ' : ''}Fecha ${dateText(det.closing_date)} · Vence ${dateText(det.due_date)} · Compras de ${dateText(cycleStart(det.card, month))} a ${dateText(addDays(det.closing_date, -1))}`)
+    el('h2', `Fatura ${det.card.name} de ${monthLongText(month)}`),
+    el('p', `Compras de ${dayMonth(cycleStart(det.card, month))} a ${dayMonth(addDays(det.closing_date, -1))}. Fecha em ${dayMonth(det.closing_date)} e vence em ${dayMonth(det.due_date)}.`)
   );
   const headActions = el('div', undefined, 'actions');
   headActions.append(
-    button('+ Compra neste cartão', () => edit('purchase', null, { card_id: det.card.id }), 'quiet')
+    button('Compra neste cartão', () => edit('purchase', null, { card_id: det.card.id }), 'quiet')
   );
   if (det.remaining > 0) {
-    headActions.append(button('Pagar fatura (' + money(det.remaining) + ')', () => settle({
+    headActions.append(button('Pagar fatura', () => settle({
       type: 'card_payment',
       source: 'invoice',
       source_id: det.card.id,
@@ -149,71 +112,66 @@ function renderInvoiceDetail(month) {
   header.append(titleWrap, headActions);
   detailRoot.append(header);
 
-  // 4-step Invoice Math Strip
+  // A conta da fatura: o que já havia + compras − pagamentos = falta pagar
   const mathGrid = el('div', undefined, 'invoice-math-grid');
   const boxes = [
-    ['Saldo inicial nesta fatura', det.opening_debt, 'Valor pré-existente cadastrado no cartão'],
-    ['+ Compras e parcelas do mês', det.purchases_total, `${det.purchases.length} lançamento(s) nesta fatura`],
-    ['− Pagamentos já feitos', det.paid, `${det.payments.length} pagamento(s) registrados`],
-    ['= Falta pagar', det.remaining, det.remaining === 0 && det.total > 0 ? 'Fatura quitada!' : `Total bruto: ${money(det.total)}`]
+    ['Já estava na fatura', det.opening_debt, 'informado no cartão'],
+    ['Mais compras e parcelas', det.purchases_total, det.purchases.length === 1 ? '1 item' : `${det.purchases.length} itens`],
+    ['Menos pagamentos', det.paid, det.payments.length === 1 ? '1 pagamento' : `${det.payments.length} pagamentos`],
+    ['Falta pagar', det.remaining, det.remaining === 0 && det.total > 0 ? 'fatura quitada' : `de ${money(det.total)}`]
   ];
   for (const [label, val, hint] of boxes) {
     const box = el('div', undefined, 'invoice-math-box');
-    box.append(el('span', label), el('strong', money(val), label.startsWith('=') && val > 0 ? 'negative' : ''), el('small', hint));
+    box.append(el('span', label), el('strong', money(val)), el('small', hint));
     mathGrid.append(box);
   }
   detailRoot.append(mathGrid);
 
-  // Columns: Purchases in this invoice + Payments in this invoice
   const cols = el('div', undefined, 'columns invoice-columns');
 
   const itemsBox = el('div');
-  itemsBox.append(el('h3', `Itens da fatura (${det.purchases.length + (det.opening_debt > 0 ? 1 : 0)})`));
+  itemsBox.append(el('h3', 'Compras'));
   if (!det.purchases.length && det.opening_debt === 0) {
-    empty(itemsBox, 'Fatura zerada neste mês', 'Nenhuma compra ou saldo inicial caiu nesta fatura.');
+    itemsBox.append(el('p', 'Nenhuma compra caiu nesta fatura.', 'empty'));
   } else {
-    const list = el('div', undefined, 'invoice-items-list');
+    const list = el('div');
     if (det.opening_debt > 0) {
       const row = el('div', undefined, 'item');
       const d = el('div', undefined, 'detail');
-      d.append(el('b', 'Saldo inicial informado no cartão'), el('small', 'Valor pré-existente · alterável em "Editar cartão"'));
-      row.append(el('div', '●', 'icon'), d, el('strong', money(det.opening_debt)), button('Editar cartão', () => edit('card', det.card.id)));
+      d.append(el('b', 'Já estava na fatura'), el('small', 'valor de antes do MONEI'));
+      row.append(el('span', '•', 'cat-badge'), d, el('strong', money(det.opening_debt)), moreMenu('valor que já estava na fatura', [['Editar cartão', () => edit('card', det.card.id)]]));
       list.append(row);
     }
     for (const p of det.purchases) {
       const row = el('div', undefined, 'item');
       const d = el('div', undefined, 'detail');
       d.append(
-        el('b', `${p.description} (${p.installment}/${p.installments})`),
-        el('small', [`Compra em ${dateText(p.date)}`, p.category || 'Compras', doc.people.length > 1 ? (p.split_people?.length > 1 ? 'dividido: ' + p.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, p.person_id)) : '', tagsText(p.tags)].filter(Boolean).join(' · '))
+        el('b', p.description + (p.installments > 1 ? ` ${p.installment}/${p.installments}` : '')),
+        el('small', [dateText(p.date), p.category || 'Compras', doc.people.length > 1 ? (p.split_people?.length > 1 ? 'dividido entre ' + p.split_people.map(id => personName(doc, id)).join(' e ') : personName(doc, p.person_id)) : '', tagsText(p.tags)].filter(Boolean).join(', '))
       );
-      const acts = el('div', undefined, 'item-actions');
-      acts.append(
-        button('Editar', () => edit('purchase', p.group_id)),
-        button('Excluir', () => deletePurchaseGroup(p.group_id), 'text-btn danger-text')
-      );
-      row.append(categoryBadge(p.category || 'Compras', 'expense'), d, el('strong', money(p.amount_cents)), acts);
+      row.append(categoryBadge(p.category || 'Compras', 'expense'), d, el('strong', money(p.amount_cents)), moreMenu(p.description, [
+        ['Editar', () => edit('purchase', p.group_id)],
+        ['Excluir', () => deletePurchaseGroup(p.group_id), 'danger-text']
+      ]));
       list.append(row);
     }
     itemsBox.append(list);
   }
 
   const payBox = el('div');
-  payBox.append(el('h3', `Pagamentos desta fatura (${det.payments.length})`));
+  payBox.append(el('h3', 'Pagamentos'));
   if (!det.payments.length) {
-    empty(payBox, 'Nenhum pagamento registrado', det.remaining > 0 ? 'Use "Pagar fatura" para registrar de qual conta saiu o dinheiro.' : 'Sem saldo pendente para pagar.');
+    payBox.append(el('p', det.remaining > 0 ? 'Nenhum ainda. Use “Pagar fatura” para dizer de qual conta saiu o dinheiro.' : 'Nada pendente.', 'empty'));
   } else {
-    const list = el('div', undefined, 'invoice-items-list');
+    const list = el('div');
     for (const e of det.payments) {
       const row = el('div', undefined, 'item');
       const d = el('div', undefined, 'detail');
-      d.append(el('b', 'Pagamento de ' + money(e.amount_cents)), el('small', `Pago em ${dateText(e.date)} · saiu de ${accountName(e.account_id)}`));
-      const acts = el('div', undefined, 'item-actions');
-      acts.append(
-        button('Editar', () => edit('entry', e.id)),
-        button('Desfazer pagamento', () => remove('entries', e.id), 'text-btn danger-text')
-      );
-      row.append(el('div', '✓', 'icon'), d, el('strong', money(e.amount_cents)), acts);
+      d.append(el('b', accountName(e.account_id)), el('small', 'pago em ' + dateText(e.date)));
+      row.append(d, el('strong', money(e.amount_cents)), moreMenu('pagamento de ' + dateText(e.date), [
+        ['Editar', () => edit('entry', e.id)],
+        ['Desfazer pagamento', () => remove('entries', e.id), 'danger-text']
+      ]));
       list.append(row);
     }
     payBox.append(list);
@@ -255,9 +213,7 @@ function renderCardPurchasesTable() {
   if (mode === 'grouped') {
     head.replaceChildren();
     const trHead = el('tr');
-    for (const h of ['Compra', 'Cartão / comprador', 'Parcelas', 'Período das faturas', 'Total da compra', '']) {
-      trHead.append(el('th', h));
-    }
+    for (const [h, cls] of [['Compra'], ['Cartão'], ['Parcelas'], ['Faturas'], ['Total', 'num'], ['']]) trHead.append(el('th', h, cls));
     head.append(trHead);
 
     const groups = purchaseGroups(doc).filter(g =>
@@ -268,7 +224,7 @@ function renderCardPurchasesTable() {
 
     if (!groups.length) {
       const tr = el('tr');
-      const td = el('td', 'Nenhuma compra encontrada neste filtro.');
+      const td = cell('Nenhuma compra encontrada neste filtro.', 'c-main');
       td.colSpan = 6;
       tr.append(td);
       rows.append(tr);
@@ -278,30 +234,29 @@ function renderCardPurchasesTable() {
     for (const g of groups) {
       const tr = el('tr');
       const c = doc.cards.find(x => x.id === g.card_id);
-      const desc = el('td');
-      desc.append(el('b', g.description), el('small', `${dateText(g.date)} · ${g.category}`));
-      const cardCol = el('td', c ? c.name : '—');
+      const desc = cell(undefined, 'c-main');
+      desc.append(el('b', g.description), el('small', `${dateText(g.date)}, ${g.category}`));
+      const cardCol = cell(c ? c.name : '—', 'c-hide');
       if (doc.people.length > 1) cardCol.append(el('small', 'Para ' + (g.split_people?.length > 1 ? g.split_people.map(id => personName(doc, id)).join(', ') : personName(doc, g.person_id))));
       const period = g.first_month === g.last_month
         ? monthText(g.first_month)
-        : `${monthText(g.first_month)} → ${monthText(g.last_month)}`;
+        : `${monthText(g.first_month)} a ${monthText(g.last_month)}`;
       const parcelInfo = g.installments === 1
         ? 'À vista'
         : `${g.installments}x de ${money(g.installment_cents)}`;
-      const action = el('td');
-      action.append(
-        button('Editar', () => edit('purchase', g.group_id)),
-        button('Excluir', () => deletePurchaseGroup(g.group_id), 'text-btn danger-text')
-      );
-      tr.append(desc, cardCol, el('td', parcelInfo), el('td', period), el('td', money(g.total_cents)), action);
+      const action = cell(undefined, 'c-act num');
+      action.append(moreMenu(g.description, [
+        ['Editar', () => edit('purchase', g.group_id)],
+        ['Excluir', () => deletePurchaseGroup(g.group_id), 'danger-text']
+      ]));
+      tr.append(desc, cardCol, cell(parcelInfo, 'c-date'), cell(period, 'c-hide'), cell(money(g.total_cents), 'num c-val strong'), action,
+        cell(`${c?.name || ''}, ${g.first_month === g.last_month ? 'fatura de ' + period : 'faturas de ' + period}`, 'c-wide phone-only'));
       rows.append(tr);
     }
   } else {
     head.replaceChildren();
     const trHead = el('tr');
-    for (const h of ['Compra', 'Cartão / comprador', 'Parcela', 'Fatura', 'Valor', '']) {
-      trHead.append(el('th', h));
-    }
+    for (const [h, cls] of [['Compra'], ['Cartão'], ['Parcela'], ['Fatura'], ['Valor', 'num'], ['']]) trHead.append(el('th', h, cls));
     head.append(trHead);
 
     const list = [...doc.purchases].filter(p =>
@@ -312,7 +267,7 @@ function renderCardPurchasesTable() {
 
     if (!list.length) {
       const tr = el('tr');
-      const td = el('td', 'Nenhuma parcela encontrada neste filtro.');
+      const td = cell('Nenhuma parcela encontrada neste filtro.', 'c-main');
       td.colSpan = 6;
       tr.append(td);
       rows.append(tr);
@@ -322,16 +277,17 @@ function renderCardPurchasesTable() {
     for (const p of list) {
       const tr = el('tr');
       const c = doc.cards.find(x => x.id === p.card_id);
-      const desc = el('td');
-      desc.append(el('b', p.description), el('small', `${dateText(p.date)} · ${p.category || 'Compras'}`));
-      const cardCol = el('td', c ? c.name : '—');
+      const desc = cell(undefined, 'c-main');
+      desc.append(el('b', p.description), el('small', `${dateText(p.date)}, ${p.category || 'Compras'}`));
+      const cardCol = cell(c ? c.name : '—', 'c-hide');
       if (doc.people.length > 1) cardCol.append(el('small', 'Para ' + personName(doc, p.person_id)));
-      const action = el('td');
-      action.append(
-        button('Editar', () => edit('purchase', p.group_id)),
-        button('Excluir', () => deletePurchaseGroup(p.group_id), 'text-btn danger-text')
-      );
-      tr.append(desc, cardCol, el('td', `${p.installment}/${p.installments}`), el('td', monthText(p.invoice_month)), el('td', money(p.amount_cents)), action);
+      const action = cell(undefined, 'c-act num');
+      action.append(moreMenu(p.description, [
+        ['Editar compra', () => edit('purchase', p.group_id)],
+        ['Excluir compra', () => deletePurchaseGroup(p.group_id), 'danger-text']
+      ]));
+      tr.append(desc, cardCol, cell(`${p.installment}/${p.installments}`, 'c-date'), cell(monthText(p.invoice_month), 'c-hide'), cell(money(p.amount_cents), 'num c-val strong'), action,
+        cell(`${c?.name || ''}, fatura de ${monthText(p.invoice_month)}`, 'c-wide phone-only'));
       rows.append(tr);
     }
   }
